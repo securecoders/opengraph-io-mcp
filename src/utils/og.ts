@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 import { z } from "zod";
 import { serviceUrl } from "@/utils/serviceUrl";
+import { envAppId } from "@/utils/envAppId";
 import {
     OG_API_TIMEOUT_MS,
     fetchWithTimeout,
@@ -21,7 +22,7 @@ export const getBaseUrl = (): string => {
 };
 
 const getAppId = (app_id?: string): string => {
-    return app_id || process.env.APP_ID || process.env.OPENGRAPH_APP_ID || '';
+    return app_id || envAppId();
 };
 
 // ---------------------------------------------------------------------------
