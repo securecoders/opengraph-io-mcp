@@ -5,6 +5,7 @@ import {
   UpstreamTimeoutError,
   fetchWithTimeout,
   readBytes,
+  redactCredentials,
   safeUpstreamMessage,
 } from "@/utils/http";
 import { extractHtmlElements, getScreenshotUrl, getSiteMarkdown, getSiteOgData, scrapeSite } from "@/utils/og";
@@ -105,6 +106,56 @@ describe("failed API responses are errors, not results", () => {
 });
 
 describe("upstream error text", () => {
+  // ARAD #40: a structured message can echo the request, credentials included.
+  it.each([
+    ["an app_id in a URL", { message: "Bad request to /api/1.1/site/x?app_id=11111111-2222-3333-4444-555555555555&full=1" }, "11111111-2222"],
+    ["a JSON-quoted key", { error: { message: 'invalid {"appId":"secret-key-value"}' } }, "secret-key-value"],
+    ["a bearer header", { error: "Authorization: Bearer abc.def-ghi rejected" }, "abc.def-ghi"],
+    ["a bare JWT", { message: "token eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1In0.c2ln expired" }, "eyJhbGciOiJSUzI1NiJ9"],
+    ["an access_token parameter", { message: "callback?access_token=tok123 failed" }, "tok123"],
+  ])("redacts %s from a structured error", (_label, body, secret) => {
+    for (const status of [400, 500]) {
+      const msg = safeUpstreamMessage(status, body);
+      expect(msg).not.toContain(secret);
+    }
+    expect(safeUpstreamMessage(400, body)).toContain("[redacted]");
+  });
+
+  const KEY = "8f14e45f-ceea-467a-9575-0b3c4d1e2f30";
+
+  // Review of #70: the first rules missed the names this stack really uses.
+  it.each([
+    ["og-api's api-key query parameter", `GET /api/1.1/site?api-key=${KEY}&url=x failed`],
+    ["og-api's api-key header", `rejected header api-key: ${KEY}`],
+    ["an X-Api-Key header", `X-Api-Key: ${KEY} is not valid`],
+    ["this server's x-app-id header", `x-app-id=${KEY} unknown`],
+    ["an x-app-id header with a colon", `header x-app-id: ${KEY}`],
+    ["escaped JSON", `upstream said {\\"appId\\":\\"${KEY}\\"}`],
+    ["a URL-encoded app_id", `redirect=%2Fsite%3Fapp_id%3D${KEY}`],
+    ["a query key parameter", `https://x.test/a?key=${KEY}`],
+    ["a query token parameter", `https://x.test/a?token=${KEY}`],
+    ["a Proxy-Authorization header", `Proxy-Authorization: Basic ${KEY}`],
+    ["an Authorization header without a scheme", `Authorization: ${KEY}`],
+    ["a bearer credential outside a header", `sent Bearer ${KEY}`],
+  ])("redacts %s", (_label, text) => {
+    const out = redactCredentials(text);
+    expect(out).not.toContain(KEY);
+    expect(out).toContain("[redacted]");
+  });
+
+  // Review of #70: the first Basic/Bearer and token rules rewrote these.
+  it.each([
+    "Your Basic plan does not include screenshots",
+    "Missing bearer token in request",
+    "Invalid token: expired",
+    "Invalid API key: please check your dashboard",
+    "Authorization header missing",
+    "Invalid token count: pages must be at most 500",
+  ])("leaves ordinary text alone: %s", (text) => {
+    expect(redactCredentials(text)).toBe(text);
+    expect(safeUpstreamMessage(403, { message: text })).toBe(text);
+  });
+
   it("relays a structured refusal", () => {
     expect(safeUpstreamMessage(403, { error: { message: "User is not a member of this organization" } }))
       .toBe("User is not a member of this organization");

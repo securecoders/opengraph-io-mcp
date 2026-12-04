@@ -62,7 +62,8 @@ class StartSiteAuditTool extends BaseTool {
             "otherwise 10. Your plan's monthly URL quota limits the maximum across all audits.",
         ),
         urls: z.array(httpUrl()).max(MAX_AUDIT_URL_LIST).optional().describe(
-            "Specific http(s) URLs to audit, all on the audited domain. Pass the user-selected subset " +
+            `Specific http(s) URLs to audit (at most ${MAX_AUDIT_URL_LIST}, and no more than pagesRequested), ` +
+            "all on the audited domain. Pass the user-selected subset " +
             "from **discoverSiteUrls**. When omitted, the audit crawls the domain internally.",
         ),
         siteContextText: z.string().max(MAX_SITE_CONTEXT_CHARS).optional().describe(
@@ -96,7 +97,17 @@ class StartSiteAuditTool extends BaseTool {
                     `Every URL must be on ${domain}. Not on it: ${shown}${more}.`,
                 ));
             }
-            // A URL list sets the default page count, but never past the audit ceiling.
+            // The audit itself stops at pagesRequested, but the account API takes
+            // urls.length as the requested page count (for example when deciding
+            // whether the free first audit applies). Refusing a longer list keeps
+            // those two counts the same.
+            if (urls && pagesRequested !== undefined && urls.length > pagesRequested) {
+                return toResult(formatError(
+                    "Start Open Graph Audit",
+                    `${urls.length} URLs were given but pagesRequested is ${pagesRequested}. ` +
+                    "Send at most pagesRequested URLs, or raise pagesRequested.",
+                ));
+            }
             const pages = pagesRequested
                 ?? (urls && urls.length > 0 ? Math.min(urls.length, MAX_AUDIT_PAGES) : 10);
             const result = await createAudit(

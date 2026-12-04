@@ -1,6 +1,7 @@
 import BaseTool from "@/tools/base";
 import { ToolNames } from "@/tools/constants";
 import { z } from "zod";
+import { MAX_IMAGE_COORD } from "@/utils/limits";
 import { inlineImage, SVG_NOT_INLINE, createAndGenerate, getAssetFile, type GenerateParams } from "@/utils/og-image-api";
 import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
@@ -253,12 +254,12 @@ CROPPING OPTIONS:
         
         // Cropping
         autoCrop: z.boolean().optional().describe("Auto-crop transparent edges"),
-        autoCropPadding: z.number().optional().describe("Padding for auto-crop (default: 20)"),
-        cropX1: z.number().int().min(0).optional().describe("Manual crop: top-left X"),
-        cropY1: z.number().int().min(0).optional().describe("Manual crop: top-left Y"),
-        cropX2: z.number().int().min(0).optional().describe("Manual crop: bottom-right X"),
-        cropY2: z.number().int().min(0).optional().describe("Manual crop: bottom-right Y"),
-        cornerRadius: z.number().optional().describe("Corner radius for rounded corners"),
+        autoCropPadding: z.number().min(0).max(MAX_IMAGE_COORD).optional().describe("Padding for auto-crop (default: 20)"),
+        cropX1: z.number().int().min(0).max(MAX_IMAGE_COORD).optional().describe("Manual crop: top-left X"),
+        cropY1: z.number().int().min(0).max(MAX_IMAGE_COORD).optional().describe("Manual crop: top-left Y"),
+        cropX2: z.number().int().min(0).max(MAX_IMAGE_COORD).optional().describe("Manual crop: bottom-right X"),
+        cropY2: z.number().int().min(0).max(MAX_IMAGE_COORD).optional().describe("Manual crop: bottom-right Y"),
+        cornerRadius: z.number().min(0).max(MAX_IMAGE_COORD).optional().describe("Corner radius for rounded corners"),
         
         // Output style
         outputStyle: z.enum(["draft", "standard", "premium"]).optional()

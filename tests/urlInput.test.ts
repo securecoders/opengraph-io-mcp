@@ -3,6 +3,10 @@ import { httpUrl, isUnderDomain, siteDomain, MAX_AUDIT_PAGES } from "@/utils/url
 import StartSiteAuditTool from "@/tools/start-site-audit";
 import GetOgDataTool from "@/tools/get-og-data";
 import DiscoverSiteUrlsTool from "@/tools/discover-site-urls";
+import GetOgQueryTool from "@/tools/get-og-query";
+import GenerateImageTool from "@/tools/generate-image";
+import IterateImageTool from "@/tools/iterate-image";
+import { MAX_IMAGE_COORD, MAX_QUERY_CHARS, MAX_RESPONSE_STRUCTURE_CHARS } from "@/utils/limits";
 
 // Scheme, page bound and URLs under the audited domain.
 // The Open Graph Audit API enforces all three; checking here first refuses a
@@ -93,11 +97,61 @@ describe("startSiteAudit", () => {
     expect(() => tool().inputSchema.parse({ domain: "example.test", urls: ["file:///etc/passwd"] })).toThrow();
   });
 
-  it("never derives a page count above the audit ceiling", async () => {
-    const urls = Array.from({ length: MAX_AUDIT_PAGES + 100 }, (_, i) => `https://example.test/p${i}`);
+  const pages = (n: number) => Array.from({ length: n }, (_, i) => `https://example.test/p${i}`);
+
+  // ARAD #27: the API audits every URL it is sent, so a 5000-entry list
+  // spent far past the 500-page ceiling the page count promised.
+  it("refuses a list longer than the audit ceiling", () => {
+    expect(() => tool().inputSchema.parse({ domain: "example.test", urls: pages(MAX_AUDIT_PAGES + 1) })).toThrow();
+  });
+
+  it("sends a full-ceiling list with a matching page count", async () => {
     const t = tool();
-    await t.execute(t.inputSchema.parse({ domain: "example.test", urls }));
+    await t.execute(t.inputSchema.parse({ domain: "example.test", urls: pages(MAX_AUDIT_PAGES) }));
     expect(bodies[0].pagesRequested).toBe(MAX_AUDIT_PAGES);
-    expect(bodies[0].urls).toHaveLength(MAX_AUDIT_PAGES + 100);
+    expect(bodies[0].urls).toHaveLength(MAX_AUDIT_PAGES);
+  });
+
+  it("refuses more URLs than pagesRequested without calling the API", async () => {
+    const t = tool();
+    const res: any = await t.execute(t.inputSchema.parse({ domain: "example.test", urls: pages(20), pagesRequested: 5 }));
+    expect(res.isError).toBe(true);
+    expect(JSON.stringify(res)).toMatch(/pagesRequested is 5/);
+    expect(bodies).toHaveLength(0);
+  });
+
+  it("accepts a list no longer than pagesRequested", async () => {
+    const t = tool();
+    await t.execute(t.inputSchema.parse({ domain: "example.test", urls: pages(5), pagesRequested: 10 }));
+    expect(bodies[0].pagesRequested).toBe(10);
+    expect(bodies[0].urls).toHaveLength(5);
+  });
+});
+
+describe("other bounded inputs (ARAD #27)", () => {
+  it("bounds getOgQuery's responseStructure and query", () => {
+    const schema = new GetOgQueryTool().inputSchema;
+    const base = { url: "https://example.test", query: "q" };
+    expect(schema.safeParse({ ...base, responseStructure: { type: "object" } }).success).toBe(true);
+    expect(schema.safeParse({ ...base, responseStructure: { pad: "x".repeat(MAX_RESPONSE_STRUCTURE_CHARS) } }).success).toBe(false);
+    expect(schema.safeParse({ ...base, responseStructure: 42 }).success).toBe(false);
+    expect(schema.safeParse({ ...base, query: "x".repeat(MAX_QUERY_CHARS + 1) }).success).toBe(false);
+    expect(schema.safeParse({ ...base, max_cache_age: -1 }).success).toBe(false);
+  });
+
+  it.each([
+    ["cropX2", MAX_IMAGE_COORD + 1],
+    ["cornerRadius", -1],
+    ["cornerRadius", MAX_IMAGE_COORD + 1],
+    ["autoCropPadding", 1e9],
+  ])("refuses generateImage %s=%s", (field, value) => {
+    const schema = new GenerateImageTool().inputSchema as any;
+    expect(schema.shape[field].safeParse(value).success).toBe(false);
+    expect(schema.shape[field].safeParse(10).success).toBe(true);
+  });
+
+  it("bounds iterateImage crop coordinates", () => {
+    const schema = new IterateImageTool().inputSchema as any;
+    expect(schema.shape.cropX1.safeParse(MAX_IMAGE_COORD + 1).success).toBe(false);
   });
 });

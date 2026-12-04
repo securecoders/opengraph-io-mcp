@@ -62,7 +62,7 @@ class GetOgExtractTool extends BaseTool {
         cache_ok: z.boolean().optional().describe(
             "Use cached results. Set to false to bypass cache. Defaults to true.",
         ),
-        max_cache_age: z.number().int().optional().describe(
+        max_cache_age: z.number().int().min(0).optional().describe(
             "Maximum cache age in milliseconds. Defaults to 432000000 (5 days).",
         ),
         full_render: z.boolean().optional().describe(
