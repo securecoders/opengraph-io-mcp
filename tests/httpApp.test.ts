@@ -141,6 +141,7 @@ describe("CORS", () => {
   });
 
   it("answers the preflight with 204 and the method/header allowances", async () => {
+    process.env.MCP_ALLOWED_ORIGINS = "https://example.test";
     const res = await call("OPTIONS", "/mcp", { headers: { origin: "https://example.test" } });
     expect(res.status).toBe(204);
     expect(res.headers["access-control-allow-methods"]).toContain("POST");
@@ -175,7 +176,65 @@ describe("CORS", () => {
   });
 });
 
+// ARAD #28: withholding CORS headers stopped a foreign page reading the
+// response, but the request itself still ran.
+describe("Origin enforcement on /mcp", () => {
+  const origEnv = process.env.MCP_ALLOWED_ORIGINS;
+  afterEach(() => {
+    if (origEnv === undefined) delete process.env.MCP_ALLOWED_ORIGINS;
+    else process.env.MCP_ALLOWED_ORIGINS = origEnv;
+  });
+  const body = '{"jsonrpc":"2.0","method":"tools/list","id":1}';
+
+  it.each(["POST", "GET", "DELETE", "OPTIONS"])("refuses %s from an unlisted origin before any handler", async (method) => {
+    process.env.MCP_ALLOWED_ORIGINS = "https://good.test";
+    const res = await call(method, "/mcp", {
+      headers: { ...JSON_HEADERS, origin: "https://evil.test" },
+      body: method === "POST" ? body : undefined,
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers["www-authenticate"]).toBeUndefined();
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("refuses any origin while no allowlist is set, including the opaque null origin", async () => {
+    delete process.env.MCP_ALLOWED_ORIGINS;
+    for (const origin of ["https://example.test", "null"]) {
+      const res = await call("POST", "/mcp", { headers: { ...JSON_HEADERS, origin }, body });
+      expect(res.status).toBe(403);
+    }
+  });
+
+  it("lets a listed origin through to authentication", async () => {
+    process.env.MCP_ALLOWED_ORIGINS = "https://good.test";
+    const res = await call("POST", "/mcp", { headers: { ...JSON_HEADERS, origin: "https://good.test" }, body });
+    expect(res.status).toBe(401);
+  });
+
+  it("lets a request with no Origin through, as non-browser MCP clients send", async () => {
+    const res = await call("POST", "/mcp", { headers: JSON_HEADERS, body });
+    expect(res.status).toBe(401);
+  });
+
+  it("does not gate discovery or health on Origin", async () => {
+    delete process.env.MCP_ALLOWED_ORIGINS;
+    const headers = { origin: "https://evil.test" };
+    expect((await call("GET", "/health", { headers })).status).toBe(200);
+    expect((await call("GET", "/.well-known/oauth-protected-resource", { headers })).status).toBe(200);
+  });
+});
+
 describe("response headers", () => {
+  // ARAD #53: session ids and auth challenges must not be cached anywhere.
+  it("sets Cache-Control: no-store on success, auth refusal and parse errors", async () => {
+    expect((await call("GET", "/health")).headers["cache-control"]).toBe("no-store");
+    const anon = await call("POST", "/mcp", { headers: JSON_HEADERS, body: '{"jsonrpc":"2.0","method":"tools/list","id":1}' });
+    expect(anon.status).toBe(401);
+    expect(anon.headers["cache-control"]).toBe("no-store");
+    const bad = await call("POST", "/mcp", { headers: JSON_HEADERS, body: "{bad" });
+    expect(bad.headers["cache-control"]).toBe("no-store");
+  });
+
   it("does not advertise express", async () => {
     expect((await call("GET", "/health")).headers["x-powered-by"]).toBeUndefined();
   });

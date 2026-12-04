@@ -9,9 +9,19 @@ export const MAX_SESSIONS_PER_IP = 100;
 export const SESSION_CREATE_WINDOW_MS = 15 * 60 * 1000;
 export const SESSION_CREATE_LIMIT = 60;
 
-/** Tool calls and resource reads per session: a generous burst, then two a second. */
+/** Tool calls and resource reads per principal, across all their sessions: a generous burst, then two a second. */
 export const CALL_BURST = 120;
 export const CALL_REFILL_PER_SEC = 2;
+
+/**
+ * Calls one principal may have running at once. Each can hold a 32 MiB upstream
+ * body, so the per-call caps alone did not bound memory once calls overlapped.
+ */
+export const MAX_IN_FLIGHT_PER_OWNER = 8;
+/** Calls running at once across the whole process. */
+export const MAX_IN_FLIGHT = 256;
+/** Past this many tracked principals, idle ones are dropped. */
+const MAX_TRACKED_PRINCIPALS = 20_000;
 
 /** Each subscription drives a notification every 10 seconds. */
 export const MAX_SUBSCRIPTIONS = 100;
@@ -39,6 +49,12 @@ export class TokenBucket {
         this.last = now();
     }
 
+    /** True once the bucket has refilled completely, i.e. it carries no state worth keeping. */
+    full(): boolean {
+        const t = this.now();
+        return this.tokens + ((t - this.last) / 1000) * this.refillPerSec >= this.capacity;
+    }
+
     take(): boolean {
         const t = this.now();
         this.tokens = Math.min(this.capacity, this.tokens + ((t - this.last) / 1000) * this.refillPerSec);
@@ -47,4 +63,64 @@ export class TokenBucket {
         this.tokens -= 1;
         return true;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Per-principal call budget
+// ---------------------------------------------------------------------------
+
+interface PrincipalBudget {
+    bucket: TokenBucket;
+    inFlight: number;
+}
+
+const principals = new Map<string, PrincipalBudget>();
+let totalInFlight = 0;
+
+export type Admission =
+    | { ok: true; release: () => void }
+    | { ok: false; reason: "rate" | "concurrency" | "capacity" };
+
+function prune(): void {
+    for (const [owner, p] of principals) {
+        if (p.inFlight === 0 && p.bucket.full()) principals.delete(owner);
+    }
+}
+
+/**
+ * Admit one tool call or resource read for `owner`. The budget is keyed by
+ * principal rather than session, so opening more sessions buys no more calls.
+ * On success the caller must call `release()` exactly once, in a finally, so a
+ * throw or an upstream timeout gives the slot back.
+ */
+export function admitCall(owner: string): Admission {
+    let p = principals.get(owner);
+    if (!p) {
+        if (principals.size >= MAX_TRACKED_PRINCIPALS) prune();
+        p = { bucket: new TokenBucket(CALL_BURST, CALL_REFILL_PER_SEC), inFlight: 0 };
+        principals.set(owner, p);
+    }
+    if (totalInFlight >= MAX_IN_FLIGHT) return { ok: false, reason: "capacity" };
+    if (p.inFlight >= MAX_IN_FLIGHT_PER_OWNER) return { ok: false, reason: "concurrency" };
+    if (!p.bucket.take()) return { ok: false, reason: "rate" };
+
+    p.inFlight += 1;
+    totalInFlight += 1;
+    const held = p;
+    let released = false;
+    return {
+        ok: true,
+        release: () => {
+            if (released) return;
+            released = true;
+            held.inFlight -= 1;
+            totalInFlight -= 1;
+        },
+    };
+}
+
+/** Tests only. */
+export function resetCallBudgets(): void {
+    principals.clear();
+    totalInFlight = 0;
 }

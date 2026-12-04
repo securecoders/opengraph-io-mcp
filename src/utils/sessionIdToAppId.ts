@@ -16,6 +16,8 @@ export interface AuthContext {
   appId: string;
   /** Organization UUID — available for marketing-tool billing (site audit) */
   organizationId?: string;
+  /** ApiKey.id (og_app_id claim) — part of the session owner; absent on the x-app-id path */
+  apiKeyId?: string;
   /** OAuth scope string, e.g. "mcp" */
   scope?: string;
   /**

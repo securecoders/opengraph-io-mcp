@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
     CallToolRequestSchema,
+    type CallToolResult,
     CompleteRequestSchema,
     GetPromptRequestSchema,
     ListPromptsRequestSchema,
@@ -15,12 +16,12 @@ import { localToolDefinitions, resolveTool, toolDefinitions } from "@/tools/regi
 import { getAuthContext } from "@/utils/sessionIdToAppId";
 import { getSessionAsset } from "@/utils/og-image-api";
 import { logEvent } from "@/utils/log";
+import { ownerKey } from "@/utils/sessionOwner";
 import {
-    CALL_BURST,
-    CALL_REFILL_PER_SEC,
     MAX_SUBSCRIPTIONS,
     MAX_SUBSCRIPTION_URI_CHARS,
-    TokenBucket,
+    admitCall,
+    type Admission,
 } from "@/utils/limits";
 
 /* Input schemas for tools implemented in this server */
@@ -225,9 +226,19 @@ export const createServer = ({ local = false }: ServerOptions = {}) => {
     let subscriptions: Set<string> = new Set();
     let subsUpdateInterval: NodeJS.Timeout | undefined;
     // Only tool calls and resource reads cost upstream work; credits cap the bill, not our load.
-    // stdio has one local user, so the budget only applies over HTTP.
-    const callBudget = new TokenBucket(CALL_BURST, CALL_REFILL_PER_SEC);
-    const overBudget = (): boolean => !local && !callBudget.take();
+    // The budget belongs to the principal, shared by all of their sessions, and
+    // also caps how many calls run at once. stdio has one local user, so it only
+    // applies over HTTP.
+    const admit = (): Admission => {
+        if (local) return { ok: true, release: () => {} };
+        const sid = (server.transport as any)?.sessionId as string | undefined;
+        const ctx = sid ? getAuthContext(sid) : undefined;
+        return admitCall(ctx ? ownerKey(ctx) : `session:${sid ?? "none"}`);
+    };
+    const busyMessage = (reason: "rate" | "concurrency" | "capacity"): string =>
+        reason === "rate" ? "Too many tool calls for this account. Wait a few seconds and try again."
+        : reason === "concurrency" ? "Too many calls are already running for this account. Wait for one to finish and try again."
+        : "The server is busy. Try again shortly.";
 
     // Set up update interval for subscribed resources
     subsUpdateInterval = setInterval(() => {
@@ -264,10 +275,16 @@ export const createServer = ({ local = false }: ServerOptions = {}) => {
     });
 
     server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
-        if (overBudget()) {
-            throw new Error("Too many requests in this session. Wait a few seconds and try again.");
+        const admission = admit();
+        if (!admission.ok) throw new Error(busyMessage(admission.reason));
+        try {
+            return await readResource(request.params.uri);
+        } finally {
+            admission.release();
         }
-        const uri = request.params.uri;
+    });
+
+    const readResource = async (uri: string) => {
 
         // Handle asset:// URIs
         if (uri.startsWith("asset://")) {
@@ -310,7 +327,7 @@ export const createServer = ({ local = false }: ServerOptions = {}) => {
         }
 
         throw new Error(`Unknown resource URI scheme: ${uri}`);
-    });
+    };
 
     server.setRequestHandler(SubscribeRequestSchema, async (request) => {
         const { uri } = request.params;
@@ -1017,14 +1034,23 @@ apply only the ones they approve.`,
     });
 
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
-        let { name, arguments: args } = request.params;
-
-        if (overBudget()) {
+        const admission = admit();
+        if (!admission.ok) {
             return {
-                content: [{ type: "text", text: "Too many tool calls in this session. Wait a few seconds and try again." }],
+                content: [{ type: "text", text: busyMessage(admission.reason) }],
                 isError: true,
             };
         }
+        // The slot is held until the call settles, including a throw from
+        // resolveTool or argument parsing.
+        try {
+            return await callTool(request.params.name, request.params.arguments);
+        } finally {
+            admission.release();
+        }
+    });
+
+    const callTool = async (name: string, args: Record<string, unknown> | undefined): Promise<CallToolResult> => {
 
         // Resolve credentials from the per-session AuthContext (set by server-http.ts).
         // When running over stdio (local dev), sessionId is absent and tools fall back
@@ -1059,7 +1085,7 @@ apply only the ones they approve.`,
             logEvent("tool.call", { tool: name, session, ok: false, ms: Date.now() - started });
             throw err;
         }
-    });
+    };
 
     server.setRequestHandler(CompleteRequestSchema, async (request) => {
         const { ref, argument } = request.params;

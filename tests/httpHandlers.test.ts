@@ -19,11 +19,14 @@ vi.mock("../src/mcp.js", () => ({
 import { verifyAccessToken } from "@/utils/oauth";
 import { resolveAppKey, AppKeyRejectedError } from "@/utils/appKey";
 import { createServer } from "../src/mcp.js";
-import { handlePost, handleGet, handleDelete, sessions, resolveIdleMs, sweepSessions, keyFingerprint } from "@/http/handlers";
+import { handlePost, handleGet, handleDelete, sessions, resolveIdleMs, resolveMaxAgeMs, sweepSessions, keyFingerprint } from "@/http/handlers";
 import { getAuthContext, setAuthContext } from "@/utils/sessionIdToAppId";
 import { logSampled } from "@/utils/log";
+import { ownerKey } from "@/utils/sessionOwner";
 
 const SID = "session-1";
+/** The principal that opened the fixture session: subject, org and API key. */
+const OWNER = ownerKey({ subject: "user-1", organizationId: "org-1", apiKeyId: "key-a", appId: "" });
 
 function makeRes() {
   return {
@@ -48,7 +51,8 @@ beforeEach(() => {
   sessions.set(SID, {
     transport: { handleRequest: async () => { handled += 1; } } as any,
     cleanup: async () => {},
-    owner: "sub:user-1",
+    owner: OWNER,
+    createdAt: Date.now(),
     lastSeenAt: Date.now(),
   });
   vi.mocked(verifyAccessToken).mockReset();
@@ -121,7 +125,7 @@ describe("legacy x-app-id sessions", () => {
   it("binds to the app id and rejects a different one", async () => {
     sessions.set(SID, {
       transport: { handleRequest: async () => { handled += 1; } } as any,
-      cleanup: async () => {}, owner: `app:${KEY_A}`, lastSeenAt: Date.now(),
+      cleanup: async () => {}, owner: `app:${KEY_A}`, createdAt: Date.now(), lastSeenAt: Date.now(),
     });
     const res = makeRes();
     await handlePost(makeReq({ "mcp-session-id": SID, "x-app-id": KEY_B }), res as any);
@@ -133,7 +137,7 @@ describe("legacy x-app-id sessions", () => {
   it("marks every legacy response deprecated", async () => {
     sessions.set(SID, {
       transport: { handleRequest: async () => { handled += 1; } } as any,
-      cleanup: async () => {}, owner: `app:${KEY_A}`, lastSeenAt: Date.now(),
+      cleanup: async () => {}, owner: `app:${KEY_A}`, createdAt: Date.now(), lastSeenAt: Date.now(),
     });
     const post = makeRes();
     await handlePost(makeReq({ "mcp-session-id": SID, "x-app-id": KEY_A }), post as any);
@@ -164,7 +168,7 @@ describe("legacy x-app-id sessions", () => {
   it("serves a matching app id", async () => {
     sessions.set(SID, {
       transport: { handleRequest: async () => { handled += 1; } } as any,
-      cleanup: async () => {}, owner: `app:${KEY_A}`, lastSeenAt: Date.now(),
+      cleanup: async () => {}, owner: `app:${KEY_A}`, createdAt: Date.now(), lastSeenAt: Date.now(),
     });
     const res = makeRes();
     await handlePost(makeReq({ "mcp-session-id": SID, "x-app-id": KEY_A }), res as any);
@@ -355,7 +359,7 @@ describe("credential expiry", () => {
   it("takes the new expiry from each authenticated request", async () => {
     const exp = Date.now() + 3_600_000;
     vi.mocked(verifyAccessToken).mockResolvedValue({
-      subject: "user-1", apiKeyId: "k", organizationId: "org-1", scope: "mcp", expiresAt: exp,
+      subject: "user-1", apiKeyId: "key-a", organizationId: "org-1", scope: "mcp", expiresAt: exp,
     });
     await handlePost(makeReq({ "mcp-session-id": SID, authorization: "Bearer t" }), makeRes() as any);
 
@@ -373,7 +377,7 @@ describe("credential expiry", () => {
 describe("bearer sessions", () => {
   it("are not marked deprecated", async () => {
     vi.mocked(verifyAccessToken).mockResolvedValue({
-      subject: "user-1", apiKeyId: "k", organizationId: "org-1", scope: "mcp",
+      subject: "user-1", apiKeyId: "key-a", organizationId: "org-1", scope: "mcp",
     });
     const res = makeRes();
     await handlePost(makeReq({ "mcp-session-id": SID, authorization: "Bearer t" }), res as any);
@@ -386,15 +390,15 @@ describe("bearer sessions", () => {
 describe("bearer app key", () => {
   beforeEach(() => {
     vi.mocked(verifyAccessToken).mockResolvedValue({
-      subject: "user-1", apiKeyId: "key-id", organizationId: "org-1", scope: "mcp",
+      subject: "user-1", apiKeyId: "key-a", organizationId: "org-1", scope: "mcp",
     });
   });
 
   it("binds the resolved key to the session, not the token's key id", async () => {
     await handlePost(makeReq({ "mcp-session-id": SID, authorization: "Bearer t" }), makeRes() as any);
 
-    expect(resolveAppKey).toHaveBeenLastCalledWith("t", "key-id", "org-1");
-    expect(getAuthContext(SID)?.appId).toBe("key-for-key-id");
+    expect(resolveAppKey).toHaveBeenLastCalledWith("t", "key-a", "org-1");
+    expect(getAuthContext(SID)?.appId).toBe("key-for-key-a");
     expect(handled).toBe(1);
   });
 
@@ -470,5 +474,89 @@ describe("unauthenticated events are sampled", () => {
     logSampled("203.0.113.51", "test.flood", {}, 62_000);
     expect(spy).toHaveBeenCalledTimes(7);
     spy.mockRestore();
+  });
+});
+
+// ARAD #29: binding the subject alone let a same-user token for another org or
+// API key replace the session's context mid-session.
+describe("session bound to the full principal", () => {
+  it.each([
+    ["another org", { apiKeyId: "key-a", organizationId: "org-2" }],
+    ["another API key", { apiKeyId: "key-b", organizationId: "org-1" }],
+  ])("the same subject with %s gets 404 and never rebinds the session", async (_label, claims) => {
+    setAuthContext(SID, { subject: "user-1", appId: "orig", organizationId: "org-1", apiKeyId: "key-a", accessToken: "orig.jwt" });
+    vi.mocked(verifyAccessToken).mockResolvedValue({ subject: "user-1", scope: "mcp", ...claims });
+
+    const res = makeRes();
+    await handlePost(makeReq({ "mcp-session-id": SID, authorization: "Bearer other" }), res as any);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body.error.code).toBe(-32001);
+    expect(handled).toBe(0);
+    expect(sessions.has(SID)).toBe(false);
+    // The context was dropped with the session, never replaced by the new token's.
+    expect(getAuthContext(SID)).toBeUndefined();
+  });
+
+  it("a different subject in the same org with the same key is still 403", async () => {
+    vi.mocked(verifyAccessToken).mockResolvedValue({
+      subject: "user-9", apiKeyId: "key-a", organizationId: "org-1", scope: "mcp",
+    });
+    const res = makeRes();
+    await handlePost(makeReq({ "mcp-session-id": SID, authorization: "Bearer t" }), res as any);
+    expect(res.statusCode).toBe(403);
+    expect(sessions.has(SID)).toBe(true);
+  });
+});
+
+// ARAD #34: idle expiry alone let an active session live for the process lifetime.
+describe("absolute session lifetime", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("defaults to 24 hours and ignores a bad override", () => {
+    const prior = process.env.MCP_SESSION_MAX_AGE_MS;
+    try {
+      delete process.env.MCP_SESSION_MAX_AGE_MS;
+      expect(resolveMaxAgeMs()).toBe(DAY);
+      process.env.MCP_SESSION_MAX_AGE_MS = "abc";
+      expect(resolveMaxAgeMs()).toBe(DAY);
+      process.env.MCP_SESSION_MAX_AGE_MS = "60000";
+      expect(resolveMaxAgeMs()).toBe(60000);
+    } finally {
+      if (prior === undefined) delete process.env.MCP_SESSION_MAX_AGE_MS;
+      else process.env.MCP_SESSION_MAX_AGE_MS = prior;
+    }
+  });
+
+  it("sweeps a session past its age even though it is active", () => {
+    const now = Date.now();
+    const entry = sessions.get(SID)!;
+    entry.createdAt = now - DAY - 1;
+    entry.lastSeenAt = now;
+    sweepSessions(now);
+    expect(sessions.has(SID)).toBe(false);
+  });
+
+  it.each([
+    ["handlePost", handlePost],
+    ["handleGet", handleGet],
+    ["handleDelete", handleDelete],
+  ])("%s answers 404 for a session past its age, with a valid owner credential", async (_name, handler) => {
+    vi.mocked(verifyAccessToken).mockResolvedValue({
+      subject: "user-1", apiKeyId: "key-a", organizationId: "org-1", scope: "mcp",
+    });
+    sessions.get(SID)!.createdAt = Date.now() - DAY - 1;
+    const res = makeRes();
+    await handler(makeReq({ "mcp-session-id": SID, authorization: "Bearer t" }), res as any);
+
+    expect(res.statusCode).toBe(404);
+    expect(handled).toBe(0);
+    expect(sessions.has(SID)).toBe(false);
+  });
+
+  it("does not close a session because a request failed to authenticate", async () => {
+    vi.mocked(verifyAccessToken).mockRejectedValue(new Error("bad"));
+    await handlePost(makeReq({ "mcp-session-id": SID, authorization: "Bearer t" }), makeRes() as any);
+    expect(sessions.has(SID)).toBe(true);
   });
 });

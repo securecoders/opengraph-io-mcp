@@ -8,14 +8,18 @@ import { countSessionsFromIp, handlePost, makeRoomForOwner, sessions } from "@/h
 import { createServer } from "@/mcp";
 import {
   CALL_BURST,
+  MAX_IN_FLIGHT_PER_OWNER,
   MAX_SESSIONS,
   MAX_SESSIONS_PER_IP,
   MAX_SESSIONS_PER_OWNER,
   MAX_SUBSCRIPTIONS,
   SESSION_CREATE_LIMIT,
   TokenBucket,
+  admitCall,
+  resetCallBudgets,
   resolveTrustProxy,
 } from "@/utils/limits";
+import { setAuthContext, deleteAppId } from "@/utils/sessionIdToAppId";
 import { ToolNames } from "@/tools/constants";
 
 // Nothing bounded how many sessions, subscriptions or calls one client could
@@ -26,6 +30,7 @@ function entry(owner: string, lastSeenAt: number, onClose?: () => void, ip?: str
     transport: { close: async () => { onClose?.(); } } as any,
     cleanup: async () => {},
     owner,
+    createdAt: lastSeenAt,
     lastSeenAt,
     ip,
   };
@@ -43,7 +48,7 @@ function fakeRes() {
 }
 
 const priorLegacy = process.env.MCP_ALLOW_LEGACY_APP_ID;
-beforeEach(() => { sessions.clear(); process.env.MCP_ALLOW_LEGACY_APP_ID = "true"; });
+beforeEach(() => { sessions.clear(); resetCallBudgets(); process.env.MCP_ALLOW_LEGACY_APP_ID = "true"; });
 afterEach(() => {
   sessions.clear();
   if (priorLegacy === undefined) delete process.env.MCP_ALLOW_LEGACY_APP_ID;
@@ -150,15 +155,77 @@ describe("sessions per address", () => {
   });
 });
 
-describe("per-session call budget", () => {
-  async function connect(sessionId: string | null = "http-session") {
-    const { server, cleanup } = createServer({ local: sessionId === null });
-    const [clientT, serverT] = InMemoryTransport.createLinkedPair();
-    if (sessionId) (serverT as any).sessionId = sessionId;
-    const client = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
-    await Promise.all([client.connect(clientT), (server as any).connect(serverT)]);
-    return { client, cleanup };
-  }
+// ARAD #30/#33: the budget was per session, so a principal could multiply it by
+// opening sessions, and nothing bounded how many calls ran at once.
+describe("per-principal call admission", () => {
+  it("caps concurrent calls per principal and frees a slot on release", () => {
+    const held = Array.from({ length: MAX_IN_FLIGHT_PER_OWNER }, () => admitCall("sub:a"));
+    expect(held.every((a) => a.ok)).toBe(true);
+    expect(admitCall("sub:a")).toEqual({ ok: false, reason: "concurrency" });
+    // Another principal is unaffected.
+    expect(admitCall("sub:b").ok).toBe(true);
+    (held[0] as { release: () => void }).release();
+    expect(admitCall("sub:a").ok).toBe(true);
+  });
+
+  it("ignores a second release of the same slot", () => {
+    const first = admitCall("sub:a") as { ok: true; release: () => void };
+    for (let i = 1; i < MAX_IN_FLIGHT_PER_OWNER; i++) admitCall("sub:a");
+    first.release();
+    first.release();
+    expect(admitCall("sub:a").ok).toBe(true);
+    expect(admitCall("sub:a").ok).toBe(false);
+  });
+
+  it("shares one rate budget across all of a principal's sessions", async () => {
+    const owner = { subject: "user-1", appId: "k", organizationId: "org-1", apiKeyId: "kid" };
+    setAuthContext("sess-a", owner);
+    setAuthContext("sess-b", owner);
+    const a = await connect("sess-a");
+    const b = await connect("sess-b");
+    try {
+      const call = (c: Client) => c.callTool({ name: ToolNames.GET_CONNECTION_CONTEXT, arguments: {} }) as Promise<any>;
+      for (let i = 0; i < CALL_BURST; i++) {
+        const res = await call(i % 2 ? a.client : b.client);
+        expect(JSON.stringify(res)).not.toMatch(/Too many tool calls/);
+      }
+      // Spent across both sessions: neither gets a fresh allowance.
+      expect(JSON.stringify(await call(a.client))).toMatch(/Too many tool calls/);
+      expect(JSON.stringify(await call(b.client))).toMatch(/Too many tool calls/);
+    } finally {
+      deleteAppId("sess-a");
+      deleteAppId("sess-b");
+      await a.cleanup().catch(() => {});
+      await b.cleanup().catch(() => {});
+    }
+  });
+
+  it("releases the slot when the call throws", async () => {
+    const { client, cleanup } = await connect("throwing-session");
+    try {
+      // An unknown tool throws from inside dispatch. Without the finally, each
+      // one would leak a slot and the principal would lock out after a few.
+      for (let i = 0; i < MAX_IN_FLIGHT_PER_OWNER + 3; i++) {
+        const outcome = await client.callTool({ name: "noSuchTool", arguments: {} })
+          .then((res) => JSON.stringify(res), (err: Error) => err.message);
+        expect(outcome).not.toMatch(/already running/);
+      }
+    } finally {
+      await cleanup().catch(() => {});
+    }
+  });
+});
+
+async function connect(sessionId: string | null = "http-session") {
+  const { server, cleanup } = createServer({ local: sessionId === null });
+  const [clientT, serverT] = InMemoryTransport.createLinkedPair();
+  if (sessionId) (serverT as any).sessionId = sessionId;
+  const client = new Client({ name: "test", version: "1.0.0" }, { capabilities: {} });
+  await Promise.all([client.connect(clientT), (server as any).connect(serverT)]);
+  return { client, cleanup };
+}
+
+describe("call budget over a session", () => {
 
   it("answers a busy error once the burst is spent", async () => {
     const { client, cleanup } = await connect();
