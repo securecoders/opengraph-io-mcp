@@ -81,13 +81,44 @@ describe("service base URLs", () => {
     expect(serviceUrl("TEST_SERVICE_URL", "https://default.test")).toBe("https://default.test");
   });
 
-  it.each(["https://api.test", "https://api.test/base/", "http://localhost:8000", "http://127.0.0.1:3000", "http://[::1]:3000"])(
-    "accepts %s",
-    (value) => {
-      process.env.TEST_SERVICE_URL = value;
+  it.each([
+    "https://opengraph.io",
+    "https://dashboard-api.opengraph.io/base/",
+    "https://A.OpenGraph.io",
+    "http://localhost:8000",
+    "http://127.0.0.1:3000",
+    "http://[::1]:3000",
+  ])("accepts %s", (value) => {
+    process.env.TEST_SERVICE_URL = value;
+    expect(() => serviceUrl("TEST_SERVICE_URL", "https://default.test")).not.toThrow();
+  });
+
+  // ARAD #23: any https origin used to pass, so whoever set the environment
+  // chose where callers' app ids and bearer tokens were sent.
+  it.each([
+    "https://attacker.test",
+    "https://evilopengraph.io",
+    "https://opengraph.io.attacker.test",
+  ])("refuses %s, which is not an OpenGraph.io host", (value) => {
+    process.env.TEST_SERVICE_URL = value;
+    expect(() => serviceUrl("TEST_SERVICE_URL", "https://default.test")).toThrow(/not an OpenGraph\.io host/);
+  });
+
+  it("accepts a host named exactly in MCP_UPSTREAM_HOST_ALLOWLIST", () => {
+    const prior = process.env.MCP_UPSTREAM_HOST_ALLOWLIST;
+    try {
+      process.env.MCP_UPSTREAM_HOST_ALLOWLIST = "staging.example.test, Other.Test";
+      process.env.TEST_SERVICE_URL = "https://staging.example.test";
       expect(() => serviceUrl("TEST_SERVICE_URL", "https://default.test")).not.toThrow();
-    },
-  );
+      process.env.TEST_SERVICE_URL = "https://other.test";
+      expect(() => serviceUrl("TEST_SERVICE_URL", "https://default.test")).not.toThrow();
+      // Exact names only: a subdomain of a listed host is not listed.
+      process.env.TEST_SERVICE_URL = "https://x.staging.example.test";
+      expect(() => serviceUrl("TEST_SERVICE_URL", "https://default.test")).toThrow();
+    } finally {
+      process.env.MCP_UPSTREAM_HOST_ALLOWLIST = prior;
+    }
+  });
 
   it.each([
     "http://api.test",
@@ -101,8 +132,13 @@ describe("service base URLs", () => {
   });
 
   it("strips a trailing slash so paths join cleanly", () => {
-    process.env.TEST_SERVICE_URL = "https://api.test/";
-    expect(serviceUrl("TEST_SERVICE_URL", "https://default.test")).toBe("https://api.test");
+    process.env.TEST_SERVICE_URL = "https://api.opengraph.io/";
+    expect(serviceUrl("TEST_SERVICE_URL", "https://default.test")).toBe("https://api.opengraph.io");
+  });
+
+  it("refuses an https URL on an unlisted host for the real API client too", () => {
+    process.env.OG_BASE_URL = "https://attacker.test";
+    expect(() => getBaseUrl()).toThrow(/OG_BASE_URL/);
   });
 
   it("is what the API client uses", () => {

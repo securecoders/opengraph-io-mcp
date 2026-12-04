@@ -15,7 +15,9 @@ import { verifyAccessToken, resetJwksCache } from "@/utils/oauth";
 
 const KID = "test-key-1";
 const PS_KID = "test-key-ps";
-const ISSUER = "https://issuer.test";
+// The JWKS must live on the issuer's origin, so the issuer is the loopback
+// server that serves it. Set in beforeAll once the port is known.
+let ISSUER = "";
 const AUDIENCE = "https://mcp.test/mcp";
 
 let privateKey: webcrypto.CryptoKey;
@@ -46,7 +48,8 @@ beforeAll(async () => {
     ] }));
   });
   await new Promise<void>((r) => jwksServer.listen(0, "127.0.0.1", r));
-  jwksUrl = `http://127.0.0.1:${(jwksServer.address() as AddressInfo).port}/jwks.json`;
+  ISSUER = `http://127.0.0.1:${(jwksServer.address() as AddressInfo).port}`;
+  jwksUrl = `${ISSUER}/jwks.json`;
 });
 
 afterAll(async () => {
@@ -177,12 +180,14 @@ describe("verifyAccessToken — time and addressing", () => {
     await expect(verifyAccessToken(await sign({}, { iss: `${ISSUER}/` }))).rejects.toThrow();
   });
 
-  it("uses the production audience by default when OAUTH_AUDIENCE is unset", async () => {
+  // ARAD #25: an unset audience used to default to production, so a
+  // misconfigured server accepted tokens minted for the production one.
+  it("refuses every token when OAUTH_AUDIENCE is unset, including production-audience ones", async () => {
     delete process.env.OAUTH_AUDIENCE;
     resetJwksCache();
-    await expect(verifyAccessToken(await sign())).rejects.toThrow();
+    await expect(verifyAccessToken(await sign())).rejects.toThrow(/OAUTH_AUDIENCE/);
     const prod = await sign({}, { aud: "https://mcp.opengraph.io/mcp" });
-    await expect(verifyAccessToken(prod)).resolves.toMatchObject({ subject: "user-1" });
+    await expect(verifyAccessToken(prod)).rejects.toThrow(/OAUTH_AUDIENCE/);
   });
 });
 
@@ -239,6 +244,21 @@ describe("verifyAccessToken — configuration", () => {
     process.env.OAUTH_JWKS_URL = "http://keys.example.test/jwks.json";
     resetJwksCache();
     await expect(verifyAccessToken(await sign())).rejects.toThrow(/OAUTH_JWKS_URL/);
+  });
+
+  // ARAD #25: keys from another origin let a second party mint tokens that
+  // carry the real issuer's name.
+  it("refuses a JWKS that is not on the issuer's origin", async () => {
+    process.env.OAUTH_JWKS_URL = jwksUrl.replace("127.0.0.1", "localhost");
+    resetJwksCache();
+    await expect(verifyAccessToken(await sign())).rejects.toThrow(/same origin as OAUTH_ISSUER/);
+  });
+
+  // ARAD #23: the issuer is a trust anchor and gets the same destination policy.
+  it("refuses an issuer that is not an OpenGraph.io host", async () => {
+    process.env.OAUTH_ISSUER = "https://issuer.attacker.test";
+    resetJwksCache();
+    await expect(verifyAccessToken(await sign())).rejects.toThrow(/OAUTH_ISSUER/);
   });
 
   it("throws a named error when OAUTH_JWKS_URL is unset", async () => {
