@@ -4,8 +4,8 @@ const MAX_URL_LENGTH = 2048;
 /** The audit service's own ceiling on pages per audit. */
 export const MAX_AUDIT_PAGES = 500;
 /**
- * The API audits every URL it is sent, whatever pagesRequested says, so the
- * list is held to the same ceiling as the page count.
+ * The audit service never audits more than MAX_AUDIT_PAGES of a list, so a
+ * longer one bought nothing and only grew the payload.
  */
 export const MAX_AUDIT_URL_LIST = MAX_AUDIT_PAGES;
 /** discoverSiteUrls returns homepage text unbounded; this only stops an absurd payload. */

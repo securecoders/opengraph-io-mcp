@@ -5,6 +5,7 @@ import {
   UpstreamTimeoutError,
   fetchWithTimeout,
   readBytes,
+  redactCredentials,
   safeUpstreamMessage,
 } from "@/utils/http";
 import { extractHtmlElements, getScreenshotUrl, getSiteMarkdown, getSiteOgData, scrapeSite } from "@/utils/og";
@@ -120,9 +121,39 @@ describe("upstream error text", () => {
     expect(safeUpstreamMessage(400, body)).toContain("[redacted]");
   });
 
-  it("leaves an ordinary message alone", () => {
-    expect(safeUpstreamMessage(400, { message: "Invalid token count: pages must be at most 500" }))
-      .toBe("Invalid token count: pages must be at most 500");
+  const KEY = "8f14e45f-ceea-467a-9575-0b3c4d1e2f30";
+
+  // Review of #70: the first rules missed the names this stack really uses.
+  it.each([
+    ["og-api's api-key query parameter", `GET /api/1.1/site?api-key=${KEY}&url=x failed`],
+    ["og-api's api-key header", `rejected header api-key: ${KEY}`],
+    ["an X-Api-Key header", `X-Api-Key: ${KEY} is not valid`],
+    ["this server's x-app-id header", `x-app-id=${KEY} unknown`],
+    ["an x-app-id header with a colon", `header x-app-id: ${KEY}`],
+    ["escaped JSON", `upstream said {\\"appId\\":\\"${KEY}\\"}`],
+    ["a URL-encoded app_id", `redirect=%2Fsite%3Fapp_id%3D${KEY}`],
+    ["a query key parameter", `https://x.test/a?key=${KEY}`],
+    ["a query token parameter", `https://x.test/a?token=${KEY}`],
+    ["a Proxy-Authorization header", `Proxy-Authorization: Basic ${KEY}`],
+    ["an Authorization header without a scheme", `Authorization: ${KEY}`],
+    ["a bearer credential outside a header", `sent Bearer ${KEY}`],
+  ])("redacts %s", (_label, text) => {
+    const out = redactCredentials(text);
+    expect(out).not.toContain(KEY);
+    expect(out).toContain("[redacted]");
+  });
+
+  // Review of #70: the first Basic/Bearer and token rules rewrote these.
+  it.each([
+    "Your Basic plan does not include screenshots",
+    "Missing bearer token in request",
+    "Invalid token: expired",
+    "Invalid API key: please check your dashboard",
+    "Authorization header missing",
+    "Invalid token count: pages must be at most 500",
+  ])("leaves ordinary text alone: %s", (text) => {
+    expect(redactCredentials(text)).toBe(text);
+    expect(safeUpstreamMessage(403, { message: text })).toBe(text);
   });
 
   it("relays a structured refusal", () => {

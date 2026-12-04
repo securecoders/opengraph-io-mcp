@@ -97,8 +97,10 @@ class StartSiteAuditTool extends BaseTool {
                     `Every URL must be on ${domain}. Not on it: ${shown}${more}.`,
                 ));
             }
-            // The API audits every URL it is sent, so a list longer than the page
-            // count would spend more than pagesRequested promised.
+            // The audit itself stops at pagesRequested, but the account API takes
+            // urls.length as the requested page count (for example when deciding
+            // whether the free first audit applies). Refusing a longer list keeps
+            // those two counts the same.
             if (urls && pagesRequested !== undefined && urls.length > pagesRequested) {
                 return toResult(formatError(
                     "Start Open Graph Audit",

@@ -106,15 +106,51 @@ const INTERNAL_ADDRESS =
     /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\b|\.(?:internal|local|cluster\.local|svc)\b/i;
 
 // A structured message can echo the request back: a URL with ?app_id=, an
-// Authorization header, a JWT. Those are replaced wherever they appear.
-const CREDENTIALS: [RegExp, string][] = [
-    [/\b(app_id|appId|api_key|apiKey|access_token|accessToken|refresh_token|token)("?\s*[=:]\s*"?)[^\s&"',;)}]+/gi, "$1$2[redacted]"],
-    [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]"],
+// api-key header, an Authorization header, a JWT. Those values are replaced.
+// Each rule is anchored to something that marks a credential, so ordinary
+// error text that happens to contain "Basic", "bearer" or "token" (plan and
+// permission errors users need to read) passes through unchanged.
+
+/** Parameter and header names this stack uses for keys and tokens (og-api's api-key, this server's x-app-id). */
+const CREDENTIAL_NAME =
+    String.raw`(?:x-)?app[_-]?id|(?:x-)?api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret`;
+const NAMED_CREDENTIAL = new RegExp(
+    // Starts a word, or follows a percent-escape (?app_id in an encoded URL is %3Fapp_id).
+    String.raw`(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9_]))(${CREDENTIAL_NAME})(\\?["']?)(\s*(?:=|%3D|:|%3A)\s*)(\\?["']?)([^\s&"'\\,;)}<>]*)`,
+    "gi",
+);
+/** What a bare key or token looks like: long and without spaces. Keys are UUIDs. */
+const CREDENTIAL_LIKE = /^[A-Za-z0-9._~+/=-]{12,}$/;
+
+function redactNamed(match: string, name: string, q1: string, sep: string, q2: string, value: string): string {
+    if (!value) return match;
+    // `name=value` (a query string) and `"name":"value"` (JSON) are structured,
+    // so any value is a credential. `name: value` can be prose ("token: expired"),
+    // so there the value must look like a key.
+    const structured = /=|%3D/i.test(sep) || q2 !== "";
+    if (!structured && !CREDENTIAL_LIKE.test(value)) return match;
+    return `${name}${q1}${sep}${q2}[redacted]`;
+}
+
+const CREDENTIALS: [RegExp, string | ((...args: string[]) => string)][] = [
+    [NAMED_CREDENTIAL, redactNamed as (...args: string[]) => string],
+    // Generic names, but only as query parameters.
+    [/([?&](?:key|token|sig|signature)=)[^\s&#"']+/gi, "$1[redacted]"],
+    // An Authorization header's value, with or without its scheme.
+    [
+        /\b((?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?\s*)(?:(bearer|basic|token)\s+)?[^\s"'\\,;]+/gi,
+        ((_m: string, pre: string, scheme?: string) => `${pre}${scheme ? `${scheme} ` : ""}[redacted]`) as (...args: string[]) => string,
+    ],
+    // A scheme outside a header only when what follows looks like a credential.
+    [/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}/gi, "$1 [redacted]"],
     [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[redacted]"],
 ];
 
 export function redactCredentials(text: string): string {
-    return CREDENTIALS.reduce((t, [pattern, replacement]) => t.replace(pattern, replacement), text);
+    return CREDENTIALS.reduce(
+        (t, [pattern, replacement]) => t.replace(pattern, replacement as any),
+        text,
+    );
 }
 
 /** Only a structured message is written for callers; a raw body (HTML error page, proxy text) never is. */
