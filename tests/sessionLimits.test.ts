@@ -7,6 +7,7 @@ import { createApp } from "@/http/app";
 import { countSessionsFromIp, handlePost, makeRoomForOwner, sessions } from "@/http/handlers";
 import { createServer } from "@/mcp";
 import {
+  AUTH_FAIL_LIMIT,
   CALL_BURST,
   MAX_IN_FLIGHT_PER_OWNER,
   MAX_SESSIONS,
@@ -336,8 +337,28 @@ describe("session creation rate limit", () => {
   });
 
   it("does not count requests inside an existing session", async () => {
+    // A valid (legacy) credential, so the requests are 404s for an unknown
+    // session rather than auth failures, which have their own limiter.
+    const auth = { "mcp-session-id": "x", "x-app-id": "33333333-3333-4333-8333-333333333333" };
     for (let i = 0; i < SESSION_CREATE_LIMIT + 5; i++) {
-      expect(await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-session-id": "x" })).not.toBe(429);
+      expect(await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, auth)).not.toBe(429);
+    }
+  });
+
+  // ARAD #30: the session-creation limiter skips anything naming a session, so
+  // failed credentials on a made-up session id were never throttled.
+  it("throttles failed authentication even when the request names a session", async () => {
+    const inSession = { "mcp-session-id": "made-up" };
+    for (let i = 0; i < AUTH_FAIL_LIMIT; i++) {
+      expect(await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, inSession)).toBe(401);
+    }
+    expect(await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, inSession)).toBe(429);
+  });
+
+  it("does not count authenticated requests toward the failure limit", async () => {
+    const auth = { "mcp-session-id": "x", "x-app-id": "33333333-3333-4333-8333-333333333333" };
+    for (let i = 0; i < AUTH_FAIL_LIMIT + 5; i++) {
+      expect(await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, auth)).toBe(404);
     }
   });
 });
