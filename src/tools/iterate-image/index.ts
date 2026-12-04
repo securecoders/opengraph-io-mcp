@@ -1,6 +1,7 @@
 import BaseTool from "@/tools/base";
 import { ToolNames } from "@/tools/constants";
 import { z } from "zod";
+import { MAX_IMAGE_COORD } from "@/utils/limits";
 import { inlineImage, SVG_NOT_INLINE, iterateImage, getAssetFile, getSession, type IterateParams } from "@/utils/og-image-api";
 import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
@@ -60,10 +61,10 @@ For diagram iterations:
             "Examples: 'Change the primary color to #0033A0', 'Add a subtle drop shadow'"
         ),
         // Cropping parameters
-        cropX1: z.number().int().min(0).optional().describe("Crop: X coordinate of the top-left corner in pixels"),
-        cropY1: z.number().int().min(0).optional().describe("Crop: Y coordinate of the top-left corner in pixels"),
-        cropX2: z.number().int().min(0).optional().describe("Crop: X coordinate of the bottom-right corner in pixels"),
-        cropY2: z.number().int().min(0).optional().describe("Crop: Y coordinate of the bottom-right corner in pixels"),
+        cropX1: z.number().int().min(0).max(MAX_IMAGE_COORD).optional().describe("Crop: X coordinate of the top-left corner in pixels"),
+        cropY1: z.number().int().min(0).max(MAX_IMAGE_COORD).optional().describe("Crop: Y coordinate of the top-left corner in pixels"),
+        cropX2: z.number().int().min(0).max(MAX_IMAGE_COORD).optional().describe("Crop: X coordinate of the bottom-right corner in pixels"),
+        cropY2: z.number().int().min(0).max(MAX_IMAGE_COORD).optional().describe("Crop: Y coordinate of the bottom-right corner in pixels"),
     });
 
     outputSchema = z.object({

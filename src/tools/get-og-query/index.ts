@@ -1,6 +1,7 @@
 import BaseTool from "@/tools/base";
 import { ToolNames } from "@/tools/constants";
 import { z } from "zod";
+import { MAX_QUERY_CHARS, MAX_RESPONSE_STRUCTURE_CHARS } from "@/utils/limits";
 import { httpUrl } from "@/utils/urlInput";
 import { querySite } from "@/utils/og";
 import { formatQuery, formatError, toResult, toUntrustedResult, provenanceSchema } from "@/utils/format";
@@ -30,10 +31,16 @@ class GetOgQueryTool extends BaseTool {
 
     inputSchema = z.object({
         url: httpUrl().describe("URL of the webpage to query."),
-        query: z.string().min(1).describe(
+        query: z.string().min(1).max(MAX_QUERY_CHARS).describe(
             "Natural-language question to answer about the page content.",
         ),
-        responseStructure: z.any().optional().describe(
+        // Was z.any(): any size and shape went straight upstream.
+        responseStructure: z.union([z.string(), z.record(z.string(), z.unknown())])
+            .refine(
+                (v) => (typeof v === "string" ? v : JSON.stringify(v)).length <= MAX_RESPONSE_STRUCTURE_CHARS,
+                `responseStructure must be at most ${MAX_RESPONSE_STRUCTURE_CHARS} characters of JSON.`,
+            )
+            .optional().describe(
             "Optional JSON schema describing the shape of the desired response. When provided, the model returns a structured JSON answer.",
         ),
         // og-api only knows nano and mini; it still maps the old small/large for installed older versions.
@@ -44,7 +51,7 @@ class GetOgQueryTool extends BaseTool {
         cache_ok: z.boolean().optional().describe(
             "Use cached page results. Set to false to bypass cache. Defaults to true.",
         ),
-        max_cache_age: z.number().int().optional().describe(
+        max_cache_age: z.number().int().min(0).optional().describe(
             "Maximum cache age in milliseconds. Defaults to 432000000 (5 days).",
         ),
         full_render: z.boolean().optional().describe(

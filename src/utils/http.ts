@@ -105,6 +105,18 @@ const INTERNAL_DETAIL =
 const INTERNAL_ADDRESS =
     /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\b|\.(?:internal|local|cluster\.local|svc)\b/i;
 
+// A structured message can echo the request back: a URL with ?app_id=, an
+// Authorization header, a JWT. Those are replaced wherever they appear.
+const CREDENTIALS: [RegExp, string][] = [
+    [/\b(app_id|appId|api_key|apiKey|access_token|accessToken|refresh_token|token)("?\s*[=:]\s*"?)[^\s&"',;)}]+/gi, "$1$2[redacted]"],
+    [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]"],
+    [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[redacted]"],
+];
+
+export function redactCredentials(text: string): string {
+    return CREDENTIALS.reduce((t, [pattern, replacement]) => t.replace(pattern, replacement), text);
+}
+
 /** Only a structured message is written for callers; a raw body (HTML error page, proxy text) never is. */
 export function upstreamDetail(body: unknown, status: number): string | undefined {
     const b = body as any;
@@ -116,7 +128,8 @@ export function upstreamDetail(body: unknown, status: number): string | undefine
     if (!candidate || INTERNAL_DETAIL.test(candidate)) return undefined;
     if (status >= 500 && INTERNAL_ADDRESS.test(candidate)) return undefined;
 
-    const flat = candidate.replace(/\s+/g, " ").trim();
+    const flat = redactCredentials(candidate.replace(/\s+/g, " ").trim());
+    if (!flat) return undefined;
     return flat.length > MAX_ERROR_CHARS ? `${flat.slice(0, MAX_ERROR_CHARS)}…` : flat;
 }
 

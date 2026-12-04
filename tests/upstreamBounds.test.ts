@@ -105,6 +105,26 @@ describe("failed API responses are errors, not results", () => {
 });
 
 describe("upstream error text", () => {
+  // ARAD #40: a structured message can echo the request, credentials included.
+  it.each([
+    ["an app_id in a URL", { message: "Bad request to /api/1.1/site/x?app_id=11111111-2222-3333-4444-555555555555&full=1" }, "11111111-2222"],
+    ["a JSON-quoted key", { error: { message: 'invalid {"appId":"secret-key-value"}' } }, "secret-key-value"],
+    ["a bearer header", { error: "Authorization: Bearer abc.def-ghi rejected" }, "abc.def-ghi"],
+    ["a bare JWT", { message: "token eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1In0.c2ln expired" }, "eyJhbGciOiJSUzI1NiJ9"],
+    ["an access_token parameter", { message: "callback?access_token=tok123 failed" }, "tok123"],
+  ])("redacts %s from a structured error", (_label, body, secret) => {
+    for (const status of [400, 500]) {
+      const msg = safeUpstreamMessage(status, body);
+      expect(msg).not.toContain(secret);
+    }
+    expect(safeUpstreamMessage(400, body)).toContain("[redacted]");
+  });
+
+  it("leaves an ordinary message alone", () => {
+    expect(safeUpstreamMessage(400, { message: "Invalid token count: pages must be at most 500" }))
+      .toBe("Invalid token count: pages must be at most 500");
+  });
+
   it("relays a structured refusal", () => {
     expect(safeUpstreamMessage(403, { error: { message: "User is not a member of this organization" } }))
       .toBe("User is not a member of this organization");

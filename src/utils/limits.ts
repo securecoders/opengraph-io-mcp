@@ -22,6 +22,12 @@ export const MAX_IN_FLIGHT_PER_OWNER = 8;
 export const MAX_IN_FLIGHT = 256;
 /** Past this many tracked principals, idle ones are dropped. */
 const MAX_TRACKED_PRINCIPALS = 20_000;
+/** Largest pixel coordinate or radius an image tool accepts; well past any generated image. */
+export const MAX_IMAGE_COORD = 10_000;
+/** Largest serialized `responseStructure` schema getOgQuery forwards. */
+export const MAX_RESPONSE_STRUCTURE_CHARS = 16_384;
+/** Longest natural-language question getOgQuery forwards. */
+export const MAX_QUERY_CHARS = 10_000;
 
 /** Each subscription drives a notification every 10 seconds. */
 export const MAX_SUBSCRIPTIONS = 100;

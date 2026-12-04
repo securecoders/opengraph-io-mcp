@@ -3,8 +3,11 @@ import { z } from "zod";
 const MAX_URL_LENGTH = 2048;
 /** The audit service's own ceiling on pages per audit. */
 export const MAX_AUDIT_PAGES = 500;
-/** Longer lists are fine (the API trims to quota); this only bounds the payload. */
-export const MAX_AUDIT_URL_LIST = 5_000;
+/**
+ * The API audits every URL it is sent, whatever pagesRequested says, so the
+ * list is held to the same ceiling as the page count.
+ */
+export const MAX_AUDIT_URL_LIST = MAX_AUDIT_PAGES;
 /** discoverSiteUrls returns homepage text unbounded; this only stops an absurd payload. */
 export const MAX_SITE_CONTEXT_CHARS = 1_000_000;
 
