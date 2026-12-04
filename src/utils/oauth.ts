@@ -7,11 +7,20 @@
  * Environment variables:
  *   OAUTH_JWKS_URL   — e.g. https://dashboard-api.opengraph.io/oauth/jwks.json
  *   OAUTH_ISSUER     — e.g. https://dashboard-api.opengraph.io
- *   OAUTH_AUDIENCE   — e.g. https://mcp.opengraph.io/mcp  (default)
+ *   OAUTH_AUDIENCE   — e.g. https://mcp.opengraph.io/mcp
+ *
+ * All three are required on the HTTP server and checked when a token is
+ * verified; stdio never verifies tokens. The JWKS must be served from the
+ * issuer's own origin.
+ *
+ * Token contract: RS256, exact iss and aud, exp required, sub/og_app_id/og_org_id
+ * present, scope includes "mcp". `typ: at+jwt` (RFC 9068) is not required yet
+ * because the issuer does not emit it; require it once it does. Tokens are not
+ * introspected, so revocation takes effect at expiry (see SECURITY.md).
  */
 
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { serviceUrl } from '@/utils/serviceUrl';
+import { serviceUrl, trustedUrl } from '@/utils/serviceUrl';
 
 export interface OAuthClaims {
   /** Token subject (sub) — the user the session belongs to */
@@ -31,13 +40,18 @@ export interface OAuthClaims {
 // ---------------------------------------------------------------------------
 
 // An http JWKS URL would let anyone on the path swap the signing keys and mint tokens.
-function getJwksUrl(): string {
+// Keys from anywhere but the issuer's own origin would let a second party mint
+// tokens that carry the real issuer's name.
+function getJwksUrl(issuer: string): string {
   const url = serviceUrl('OAUTH_JWKS_URL', '');
   if (!url) {
     throw new Error(
       'OAUTH_JWKS_URL is not set. ' +
       'Set it to the /oauth/jwks.json URL of the authorization server.',
     );
+  }
+  if (new URL(url).origin !== new URL(issuer).origin) {
+    throw new Error('OAUTH_JWKS_URL must be on the same origin as OAUTH_ISSUER.');
   }
   return url;
 }
@@ -52,11 +66,20 @@ function getIssuer(): string {
       '(its /.well-known/oauth-authorization-server "issuer").',
     );
   }
+  trustedUrl('OAUTH_ISSUER', issuer);
   return issuer;
 }
 
+// Required: defaulting to production let a misconfigured deployment accept
+// tokens minted for the production server.
 function getAudience(): string {
-  return process.env.OAUTH_AUDIENCE || 'https://mcp.opengraph.io/mcp';
+  const audience = process.env.OAUTH_AUDIENCE;
+  if (!audience) {
+    throw new Error(
+      'OAUTH_AUDIENCE is not set. Set it to this server\'s resource URL (e.g. https://mcp.opengraph.io/mcp).',
+    );
+  }
+  return audience;
 }
 
 // ---------------------------------------------------------------------------
@@ -65,9 +88,9 @@ function getAudience(): string {
 
 let _jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
-function getJwks(): ReturnType<typeof createRemoteJWKSet> {
+function getJwks(issuer: string): ReturnType<typeof createRemoteJWKSet> {
   if (!_jwks) {
-    _jwks = createRemoteJWKSet(new URL(getJwksUrl()));
+    _jwks = createRemoteJWKSet(new URL(getJwksUrl(issuer)));
   }
   return _jwks;
 }
@@ -90,7 +113,7 @@ export async function verifyAccessToken(jwt: string): Promise<OAuthClaims> {
   const issuer   = getIssuer();
   const audience = getAudience();
 
-  const { payload } = await jwtVerify(jwt, getJwks(), {
+  const { payload } = await jwtVerify(jwt, getJwks(issuer), {
     algorithms:    ['RS256'],
     audience,
     issuer,
