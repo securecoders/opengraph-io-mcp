@@ -6,7 +6,7 @@ import { createServer } from "../mcp.js";
 import { setAuthContext, deleteAppId, type AuthContext } from "@/utils/sessionIdToAppId";
 import { verifyAccessToken, type OAuthClaims } from "@/utils/oauth";
 import { resolveAppKey, AppKeyRejectedError } from "@/utils/appKey";
-import { ownerKey } from "@/utils/sessionOwner";
+import { ownerKey, ownerSubject } from "@/utils/sessionOwner";
 import { MAX_SESSIONS, MAX_SESSIONS_PER_IP, MAX_SESSIONS_PER_OWNER } from "@/utils/limits";
 import { keyFingerprint, logEvent, logSampled, principalForLog } from "@/utils/log";
 
@@ -49,6 +49,8 @@ export interface SessionEntry {
   cleanup: () => Promise<void>;
   /** Who opened this session — every later request must resolve to the same owner. */
   owner: string;
+  /** When the session was opened; it is closed at MCP_SESSION_MAX_AGE_MS however active it is. */
+  createdAt: number;
   lastSeenAt: number;
   /** Client address at creation, for the per-address cap. */
   ip?: string;
@@ -68,6 +70,22 @@ export function resolveIdleMs(): number {
 }
 
 const SESSION_IDLE_MS = resolveIdleMs();
+
+const DEFAULT_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+// Idle expiry alone let a busy session, and the bearer token stored with it,
+// live for as long as the process. A client re-initializes on the 404 it gets
+// once its session is past this age.
+export function resolveMaxAgeMs(): number {
+  const parsed = Number(process.env.MCP_SESSION_MAX_AGE_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_SESSION_MAX_AGE_MS;
+}
+
+const SESSION_MAX_AGE_MS = resolveMaxAgeMs();
+
+function pastMaxAge(entry: SessionEntry, now: number): boolean {
+  return now - entry.createdAt >= SESSION_MAX_AGE_MS;
+}
 
 function evict(sid: string, entry: SessionEntry, reason: string): void {
   logEvent("session.closed", { session: shortId(sid), reason });
@@ -89,6 +107,10 @@ export function sweepSessions(now = Date.now()): void {
       evict(sid, entry, "idle");
       continue;
     }
+    if (pastMaxAge(entry, now)) {
+      evict(sid, entry, "max_age");
+      continue;
+    }
     // An expired token is no use to anyone and must not sit in memory. The
     // session survives; the client's next request binds its refreshed token.
     if (entry.credentialExpiresAt !== undefined && entry.credentialExpiresAt <= now) {
@@ -97,6 +119,39 @@ export function sweepSessions(now = Date.now()): void {
       logEvent("session.credential_expired", { session: shortId(sid) });
     }
   }
+}
+
+/**
+ * Every request on an existing session goes through here after its credential
+ * verified. Writes the refusal and returns false when the caller may not use
+ * the session.
+ *
+ * A failed credential never reaches this point, and deliberately does not evict:
+ * otherwise anyone who saw a session id could close it without a credential.
+ */
+function admitToSession(req: Request, res: Response, sid: string, session: SessionEntry, ctx: AuthContext): boolean {
+  if (pastMaxAge(session, Date.now())) {
+    evict(sid, session, "max_age");
+    sendSessionNotFound(res);
+    return false;
+  }
+  const owner = ownerKey(ctx);
+  if (owner === session.owner) return true;
+
+  const subject = ownerSubject(owner);
+  if (subject && subject === ownerSubject(session.owner)) {
+    // The same user now presents a token for another org or API key. The
+    // session stays bound to the principal it was opened with. Answering 404
+    // makes the client open a new session as the new principal; a 403 would
+    // leave it retrying a session it can never use again.
+    evict(sid, session, "principal_changed");
+    sendSessionNotFound(res);
+    return false;
+  }
+
+  logForbidden(req, sid, ctx);
+  res.status(403).json({ error: "forbidden", error_description: "Session belongs to a different principal." });
+  return false;
 }
 
 const sweep = setInterval(() => sweepSessions(), Math.min(SESSION_IDLE_MS, 5 * 60 * 1000));
@@ -192,6 +247,7 @@ export async function extractAuth(req: Request): Promise<AuthContext | null> {
     return {
       subject:        claims.subject,
       appId,
+      apiKeyId:       claims.apiKeyId,
       organizationId: claims.organizationId,
       scope:          claims.scope,
       accessToken:    rawToken,
@@ -266,12 +322,10 @@ export async function handlePost(req: Request, res: Response): Promise<void> {
       sendSessionNotFound(res);
       return;
     }
-    if (ownerKey(authCtx) !== session.owner) {
-      logForbidden(req, sessionId, authCtx);
-      res.status(403).json({ error: "forbidden", error_description: "Session belongs to a different principal." });
-      return;
-    }
+    if (!admitToSession(req, res, sessionId, session, authCtx)) return;
     if (isLegacy(authCtx)) markDeprecated(res);
+    // Only a credential for the identical principal gets here, so this can
+    // swap in a fresher token but never a different org or key.
     setAuthContext(sessionId, authCtx);
     session.credentialExpiresAt = authCtx.expiresAt;
     session.lastSeenAt = Date.now();
@@ -327,6 +381,7 @@ export async function handlePost(req: Request, res: Response): Promise<void> {
       sessions.set(sid, {
         transport, cleanup, owner, ip,
         credentialExpiresAt: authCtx.expiresAt,
+        createdAt: Date.now(),
         lastSeenAt: Date.now(),
       });
       // Bind the resolved auth context to the real session ID
@@ -372,11 +427,7 @@ export async function resolveOwnedSession(req: Request, res: Response): Promise<
     sendSessionNotFound(res);
     return null;
   }
-  if (ownerKey(ctx) !== session.owner) {
-    logForbidden(req, sessionId!, ctx);
-    res.status(403).json({ error: "forbidden", error_description: "Session belongs to a different principal." });
-    return null;
-  }
+  if (!admitToSession(req, res, sessionId!, session, ctx)) return null;
   if (isLegacy(ctx)) markDeprecated(res);
   session.lastSeenAt = Date.now();
   return session;

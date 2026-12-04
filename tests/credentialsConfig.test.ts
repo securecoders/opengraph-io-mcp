@@ -159,10 +159,10 @@ describe("bind address and Host header", () => {
     expect(await get("/mcp", "localhost")).toBe(403);
   });
 
-  it("does not check the Host on all interfaces with no list", async () => {
+  // ARAD #28: this used to switch the Host check off and serve anyone.
+  it("refuses to build the app on all interfaces with no host list", () => {
     process.env.MCP_HOST = "0.0.0.0";
     delete process.env.MCP_ALLOWED_HOSTS;
-    await start();
-    expect(await get("/mcp", "anything.test")).not.toBe(403);
+    expect(() => createApp()).toThrow(/MCP_ALLOWED_HOSTS/);
   });
 });

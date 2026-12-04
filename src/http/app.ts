@@ -35,7 +35,17 @@ function allowedOrigins(): string[] {
 function cors(req: Request, res: Response, next: NextFunction): void {
   const origin = req.headers["origin"] as string | undefined;
   res.setHeader("Vary", "Origin");
-  if (origin && allowedOrigins().includes(origin)) {
+  const allowed = origin !== undefined && allowedOrigins().includes(origin);
+  // Withholding CORS headers only stops a foreign page reading the response;
+  // the request itself still ran. A browser always sends Origin cross-site, so
+  // refuse an unlisted one before it reaches MCP. Clients that are not browsers
+  // send no Origin and are unaffected.
+  if (origin !== undefined && !allowed && req.path.startsWith("/mcp")) {
+    logSampled(req.ip ?? "unknown", "origin.rejected", { ip: req.ip });
+    res.status(403).json({ error: "forbidden", error_description: "Origin not allowed." });
+    return;
+  }
+  if (allowed) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Access-Control-Expose-Headers", "MCP-Session-Id, WWW-Authenticate");
@@ -58,6 +68,9 @@ function securityHeaders(_req: Request, res: Response, next: NextFunction): void
   // here. nosniff still matters: it stops a client treating a JSON body as
   // something executable. HSTS is set where TLS terminates.
   res.setHeader("X-Content-Type-Options", "nosniff");
+  // Responses carry session ids, auth challenges and tool output; no proxy or
+  // client cache should keep any of them.
+  res.setHeader("Cache-Control", "no-store");
   next();
 }
 
@@ -120,12 +133,16 @@ export function resolveBindHost(): string {
 }
 
 // A DNS rebinding page reaches a loopback server through a hostname it controls,
-// so the Host header is the tell. A public deployment names its own hosts.
-function hostValidation(): ((req: Request, res: Response, next: NextFunction) => void) | null {
+// so the Host header is the tell. A public deployment names its own hosts, and
+// must: binding beyond loopback with no list used to switch the check off.
+function hostValidation(): (req: Request, res: Response, next: NextFunction) => void {
   const named = (process.env.MCP_ALLOWED_HOSTS || "").split(",").map((h) => h.trim()).filter(Boolean);
   if (named.length > 0) return hostHeaderValidation(named);
   if (LOOPBACK.includes(resolveBindHost())) return localhostHostValidation();
-  return null;
+  throw new Error(
+    `MCP_HOST is ${resolveBindHost()}, which is not loopback, and MCP_ALLOWED_HOSTS is not set. ` +
+    "Set MCP_ALLOWED_HOSTS to the hostnames clients use to reach this server (e.g. mcp.example.com).",
+  );
 }
 
 /**
@@ -145,8 +162,7 @@ export function createApp(): Express {
   // a port. RFC 9728 protected-resource metadata is part of that module.
   app.get("/.well-known/oauth-protected-resource", handleProtectedResource);
   app.get("/.well-known/openai-apps-challenge", handleOpenAiChallenge);
-  const checkHost = hostValidation();
-  if (checkHost) app.use("/mcp", checkHost);
+  app.use("/mcp", hostValidation());
   app.post("/mcp", sessionCreateLimiter(), handlePost);
   app.get("/mcp", handleGet);
   app.delete("/mcp", handleDelete);
