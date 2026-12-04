@@ -51,7 +51,7 @@ These are the guarantees `dist/server-http.js` makes. The stdio server has no se
 - **Revocation.** The server does not introspect tokens, so a revoked token stays usable until it expires. Keep
   access-token lifetimes short. The token's API key is looked up again at least every 5 minutes, and the
   OpenGraph.io API refuses a revoked key on every call.
-- **Limits.** New sessions are rate limited per client address. Tool calls and resource
+- **Limits.** New sessions and failed authentications are rate limited per client address. Tool calls and resource
   reads share one budget per principal across all of that principal's sessions, and that budget includes a cap on
   concurrent calls.
 - **Network.** The server binds to loopback by default. Binding elsewhere (`MCP_HOST`) requires `MCP_ALLOWED_HOSTS`,

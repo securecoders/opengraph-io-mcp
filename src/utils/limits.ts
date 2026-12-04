@@ -23,6 +23,10 @@ export const MAX_IN_FLIGHT = 256;
 /** Past this many tracked principals, idle ones are dropped. */
 const MAX_TRACKED_PRINCIPALS = 20_000;
 
+/** Failed authentications per client IP per window, whether or not the request names a session. */
+export const AUTH_FAIL_WINDOW_MS = 15 * 60 * 1000;
+export const AUTH_FAIL_LIMIT = 100;
+
 /** Each subscription drives a notification every 10 seconds. */
 export const MAX_SUBSCRIPTIONS = 100;
 export const MAX_SUBSCRIPTION_URI_CHARS = 2048;

@@ -13,6 +13,8 @@ import {
   handleDelete,
 } from "@/http/handlers";
 import {
+  AUTH_FAIL_LIMIT,
+  AUTH_FAIL_WINDOW_MS,
   SESSION_CREATE_LIMIT,
   SESSION_CREATE_WINDOW_MS,
   resolveTrustProxy,
@@ -125,6 +127,29 @@ function sessionCreateLimiter() {
   });
 }
 
+// Every /mcp request that fails authentication counts, whether or not it names
+// a session. sessionCreateLimiter skips requests carrying a session header, so on
+// its own it left credential guessing (and the JWKS and key lookups each guess
+// costs) unbounded.
+function authFailureLimiter() {
+  return rateLimit({
+    windowMs: AUTH_FAIL_WINDOW_MS,
+    limit: AUTH_FAIL_LIMIT,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    requestWasSuccessful: (_req, res) => res.statusCode !== 401 && res.statusCode !== 403,
+    handler: (req, res) => {
+      logSampled(req.ip ?? "unknown", "auth.rate_limited", { ip: req.ip });
+      res.status(429).json({
+        jsonrpc: "2.0",
+        error: { code: -32000, message: "Too many failed authentication attempts from this address. Retry later." },
+        id: null,
+      });
+    },
+  });
+}
+
 const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
 
 /** Loopback unless told otherwise. */
@@ -163,6 +188,7 @@ export function createApp(): Express {
   app.get("/.well-known/oauth-protected-resource", handleProtectedResource);
   app.get("/.well-known/openai-apps-challenge", handleOpenAiChallenge);
   app.use("/mcp", hostValidation());
+  app.use("/mcp", authFailureLimiter());
   app.post("/mcp", sessionCreateLimiter(), handlePost);
   app.get("/mcp", handleGet);
   app.delete("/mcp", handleDelete);
