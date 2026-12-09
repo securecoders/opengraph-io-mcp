@@ -63,7 +63,9 @@ describe("getBrandIntelligence request", () => {
     expect(path).toBe(`https://unmocked.invalid/api/1.1/brand/${encodeURIComponent("https://example.test/")}`);
     expect(seen[0].method).toBe("POST");
     expect(seen[0].headers.Referrer).toBe("mcp");
-    expect(new URLSearchParams(query).get("app_id")).toBe("APPID");
+    // The key travels in the api-key header, never in the URL.
+    expect(seen[0].headers["api-key"]).toBe("APPID");
+    expect(new URLSearchParams(query).get("app_id")).toBeNull();
   });
 
   it("sends sections, questions and include_meta in the body, cache_ok in the query", async () => {

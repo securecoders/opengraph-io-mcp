@@ -13,6 +13,7 @@ import {
     UnsubscribeRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { localToolDefinitions, resolveTool, toolDefinitions } from "@/tools/registry";
+import { assertPublicUrlArguments, UrlPolicyError } from "@/utils/urlPolicy";
 import { getAuthContext } from "@/utils/sessionIdToAppId";
 import { getSessionAsset } from "@/utils/og-image-api";
 import { logEvent } from "@/utils/log";
@@ -1078,7 +1079,16 @@ apply only the ones they approve.`,
         const started = Date.now();
         const session = sessionId ? sessionId.slice(0, 8) : "local";
         try {
-            const result = tool.conformOutput(await tool.execute(tool.inputSchema.parse(args ?? {})));
+            const parsed = tool.inputSchema.parse(args ?? {});
+            // Every URL the API will fetch must resolve to a public address.
+            try {
+                await assertPublicUrlArguments(parsed);
+            } catch (err) {
+                if (!(err instanceof UrlPolicyError)) throw err;
+                logEvent("tool.call", { tool: name, session, ok: false, ms: Date.now() - started, reason: "url_policy" });
+                return { isError: true, content: [{ type: "text", text: err.message }] };
+            }
+            const result = tool.conformOutput(await tool.execute(parsed));
             logEvent("tool.call", { tool: name, session, ok: !result.isError, ms: Date.now() - started });
             return result;
         } catch (err) {

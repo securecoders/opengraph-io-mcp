@@ -204,10 +204,32 @@ function markDeprecated(res: Response): void {
 }
 
 // Why extractAuth returned null, for the log line written by whoever rejects.
-const authFailures = new WeakMap<object, string>();
+// `principal` is an identifier hint only (a subject, or a key fingerprint),
+// never a token or key.
+interface AuthFailure { reason: string; credential: "bearer" | "x-app-id" | "other"; principal?: string }
+const authFailures = new WeakMap<object, AuthFailure>();
+
+/** The request path without its query string, which may carry anything. */
+function pathForLog(req: Request): string | undefined {
+  const raw = (req as { originalUrl?: string }).originalUrl ?? (req as { url?: string }).url ?? (req as { path?: string }).path;
+  return typeof raw === "string" ? raw.split("?")[0].slice(0, 200) : undefined;
+}
+
+/** Fields for an auth failure log line. Exported for tests. */
+export function authRejectedFields(req: Request): Record<string, unknown> {
+  const failure = authFailures.get(req);
+  return {
+    reason:     failure?.reason ?? "missing",
+    credential: failure?.credential ?? "none",
+    ...(failure?.principal && { principal: failure.principal }),
+    method:     req.method,
+    path:       pathForLog(req),
+    ip:         req.ip,
+  };
+}
 
 function logRejected(req: Request): void {
-  logSampled(req.ip ?? "unknown", "auth.rejected", { reason: authFailures.get(req) ?? "missing", method: req.method, ip: req.ip });
+  logSampled(req.ip ?? "unknown", "auth.rejected", authRejectedFields(req));
 }
 
 function logForbidden(req: Request, sid: string, ctx: AuthContext): void {
@@ -229,7 +251,10 @@ export async function extractAuth(req: Request): Promise<AuthContext | null> {
     } catch (err: unknown) {
       // jose's error codes (ERR_JWT_EXPIRED and so on) name the failure without the token.
       const code = (err as { code?: unknown })?.code;
-      authFailures.set(req, typeof code === "string" ? code : String((err as Error)?.message ?? err).slice(0, 80));
+      authFailures.set(req, {
+        reason: typeof code === "string" ? code : String((err as Error)?.message ?? err).slice(0, 80),
+        credential: "bearer",
+      });
       return null;
     }
 
@@ -240,7 +265,7 @@ export async function extractAuth(req: Request): Promise<AuthContext | null> {
       appId = await resolveAppKey(rawToken, claims.apiKeyId, claims.organizationId);
     } catch (err: unknown) {
       if (!(err instanceof AppKeyRejectedError)) throw err;
-      authFailures.set(req, "app_key_rejected");
+      authFailures.set(req, { reason: "app_key_rejected", credential: "bearer", principal: `sub:${claims.subject}` });
       return null;
     }
 
@@ -258,16 +283,17 @@ export async function extractAuth(req: Request): Promise<AuthContext | null> {
   const legacyAppId = req.headers["x-app-id"] as string | undefined;
   if (legacyAppId) {
     if (!legacyAppIdAllowed()) {
-      authFailures.set(req, "legacy_disabled");
+      authFailures.set(req, { reason: "legacy_disabled", credential: "x-app-id", principal: `app:${keyFingerprint(legacyAppId)}` });
       return null;
     }
     if (!LEGACY_APP_ID_FORMAT.test(legacyAppId)) {
-      authFailures.set(req, "legacy_malformed");
+      authFailures.set(req, { reason: "legacy_malformed", credential: "x-app-id" });
       return null;
     }
     return { appId: legacyAppId };
   }
 
+  if (authorization) authFailures.set(req, { reason: "unsupported_scheme", credential: "other" });
   return null;
 }
 

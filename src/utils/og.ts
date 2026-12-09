@@ -189,7 +189,19 @@ export interface MarkdownResult {
 // Query parameter builder
 // ---------------------------------------------------------------------------
 
-export function buildQueryParams(options: Record<string, any>, appId: string): string {
+/** Parameters a caller option may never set: the credential travels in a header. */
+const CREDENTIAL_PARAMS = new Set(['app_id', 'api-key', 'api_key']);
+
+/**
+ * The request header that carries the caller's key. The API accepts the key in
+ * the `api-key` header, which keeps it out of URLs and so out of access logs,
+ * proxy logs and error messages that echo the request line.
+ */
+export function credentialHeaders(appId: string): Record<string, string> {
+    return { 'api-key': appId };
+}
+
+export function buildQueryParams(options: Record<string, any>): string {
     const params = new URLSearchParams();
 
     // Default accept_lang to 'auto' when not explicitly provided
@@ -199,6 +211,7 @@ export function buildQueryParams(options: Record<string, any>, appId: string): s
 
     for (const [key, value] of Object.entries(options)) {
         if (value === undefined || value === null) continue;
+        if (CREDENTIAL_PARAMS.has(key.toLowerCase())) continue;
 
         // Array params: comma-join (include_tags, exclude_tags)
         if (Array.isArray(value)) {
@@ -210,8 +223,6 @@ export function buildQueryParams(options: Record<string, any>, appId: string): s
         }
     }
 
-    // Last, so no option can replace the caller's own credential.
-    params.set('app_id', appId);
     return params.toString();
 }
 
@@ -240,10 +251,10 @@ export const scrapeSite = async (
     if (!actualAppId) {
         throw new Error("OpenGraph app_id is required. Provide it as an argument or set OPENGRAPH_APP_ID environment variable.");
     }
-    const qs = buildQueryParams(options, actualAppId);
+    const qs = buildQueryParams(options);
     const response = await ogFetch(
         `${getBaseUrl()}/api/${API_VERSIONS.scrape}/scrape/${encodeURIComponent(url)}?${qs}`,
-        { headers: { "Referrer": "mcp" } },
+        { headers: { ...credentialHeaders(actualAppId), "Referrer": "mcp" } },
     );
     if (!response.ok) await throwFailed("Scrape API", response);
     return readText(SERVICE, response);
@@ -264,10 +275,10 @@ export const getScreenshotUrl = async (
     if (!actualAppId) {
         throw new Error("OpenGraph app_id is required. Provide it as an argument or set OPENGRAPH_APP_ID environment variable.");
     }
-    const qs = buildQueryParams(options, actualAppId);
+    const qs = buildQueryParams(options);
     const response = await ogFetch(
         `${getBaseUrl()}/api/${API_VERSIONS.screenshot}/screenshot/${encodeURIComponent(url)}?${qs}`,
-        { headers: { "Referrer": "mcp" } },
+        { headers: { ...credentialHeaders(actualAppId), "Referrer": "mcp" } },
     );
     if (!response.ok) await throwFailed("Screenshot API", response);
     const data = await readJson(SERVICE, response);
@@ -284,10 +295,10 @@ export const getSiteOgData = async (
     if (!actualAppId) {
         throw new Error("OpenGraph app_id is required. Provide it as an argument or set OPENGRAPH_APP_ID environment variable.");
     }
-    const qs = buildQueryParams(options, actualAppId);
+    const qs = buildQueryParams(options);
     const response = await ogFetch(
         `${getBaseUrl()}/api/${API_VERSIONS.site}/site/${encodeURIComponent(url)}?${qs}`,
-        { headers: { "Referrer": "mcp" } },
+        { headers: { ...credentialHeaders(actualAppId), "Referrer": "mcp" } },
     );
     if (!response.ok) await throwFailed("Site API", response);
     const data = await readJson(SERVICE, response) as {
@@ -334,7 +345,7 @@ export const querySite = async (
         throw new Error("OpenGraph app_id is required. Provide it as an argument or set OPENGRAPH_APP_ID environment variable.");
     }
     const encodedSite = encodeURIComponent(site);
-    const qs = buildQueryParams(options, actualAppId);
+    const qs = buildQueryParams(options);
     const url = `${getBaseUrl()}/api/${API_VERSIONS.query}/query/${encodedSite}?${qs}`;
     const body: any = { query };
     if (responseStructure !== undefined) {
@@ -342,7 +353,7 @@ export const querySite = async (
     }
     const response = await ogFetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Referrer": "mcp" },
+        headers: { "Content-Type": "application/json", ...credentialHeaders(actualAppId), "Referrer": "mcp" },
         body: JSON.stringify(body),
     });
     if (!response.ok) await throwFailed("Query API", response);
@@ -370,7 +381,7 @@ export const extractHtmlElements = async (
 
     // Destructure selectors out so they don't end up in query params
     const { selectors, ...fetchOptions } = options;
-    const qs = buildQueryParams(fetchOptions, actualAppId);
+    const qs = buildQueryParams(fetchOptions);
 
     const body: Record<string, any> = {
         site: url,
@@ -384,7 +395,7 @@ export const extractHtmlElements = async (
         `${getBaseUrl()}/api/${API_VERSIONS.extract}/extract?${qs}`,
         {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Referrer': 'mcp' },
+            headers: { 'Content-Type': 'application/json', ...credentialHeaders(actualAppId), 'Referrer': 'mcp' },
             body: JSON.stringify(body),
         },
     );
@@ -406,10 +417,10 @@ export const getSiteMarkdown = async (
     }
     // format is fixed by this client, not the caller: the structured envelope is
     // what lets the tool surface metadata, usage and safety alongside the prose.
-    const qs = buildQueryParams({ ...options, format: 'json' }, actualAppId);
+    const qs = buildQueryParams({ ...options, format: 'json' });
     const response = await ogFetch(
         `${getBaseUrl()}/api/${API_VERSIONS.markdown}/markdown/${encodeURIComponent(url)}?${qs}`,
-        { headers: { "Referrer": "mcp", "Accept": "application/json" } },
+        { headers: { ...credentialHeaders(actualAppId), "Referrer": "mcp", "Accept": "application/json" } },
     );
 
     const body = await readText(SERVICE, response);
@@ -458,12 +469,12 @@ export const getBrandIntelligence = async (
     const { cache_ok, ...body } = options;
     // format is not forwarded: JSON is the profile, and markdown would leave
     // structuredContent empty.
-    const qs = buildQueryParams({ cache_ok }, actualAppId);
+    const qs = buildQueryParams({ cache_ok });
     const response = await ogFetch(
         `${getBaseUrl()}/api/${API_VERSIONS.brand}/brand/${encodeURIComponent(url)}?${qs}`,
         {
             method: "POST",
-            headers: { "Content-Type": "application/json", "Referrer": "mcp" },
+            headers: { "Content-Type": "application/json", ...credentialHeaders(actualAppId), "Referrer": "mcp" },
             body: JSON.stringify(body),
         },
     );
