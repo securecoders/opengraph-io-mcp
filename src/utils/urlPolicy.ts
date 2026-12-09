@@ -1,14 +1,21 @@
-import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
 /**
  * Which URLs a tool will send upstream for fetching. Every URL a caller supplies
  * must be http(s), carry no credentials, and name a public host: loopback,
- * private, link-local, CGNAT, unique-local, multicast and unspecified addresses
- * are refused, both as literals and after DNS resolution.
+ * private, link-local, CGNAT, unique-local, multicast and unspecified address
+ * literals are refused, as are local-only host names.
  *
- * The synchronous half (`checkUrlSync`) runs inside the zod schemas; the DNS half
- * (`assertPublicUrl`) runs once per tool call before the tool executes.
+ * There is deliberately no DNS check here. This server never fetches the URL
+ * itself: the OpenGraph API does, after its own resolution. Resolving here runs
+ * on whatever network the server is on (often the user's own machine, for the
+ * local transports), so split-horizon corporate DNS, fake-IP proxy modes
+ * (198.18.0.0/15) and DNS filters answering 0.0.0.0 would refuse legitimate
+ * public sites, while a rebinding host could still answer the API differently.
+ * Private-address protection for fetches belongs in the API's fetcher.
+ *
+ * `checkUrlSync` runs inside the zod schemas; `assertPublicUrlArguments` runs
+ * the same check once per tool call before the tool executes.
  */
 
 export class UrlPolicyError extends Error {
@@ -121,29 +128,10 @@ export function checkUrlSync(value: string): string | null {
     return null;
 }
 
-export type Resolver = (hostname: string) => Promise<Array<{ address: string }>>;
-
-const defaultResolver: Resolver = (hostname) => lookup(hostname, { all: true, verbatim: true });
-
-/**
- * Full check, including DNS: every address the host resolves to must be public.
- * A host that does not resolve is let through; the API will report it as
- * unreachable, and refusing here would only change the error message.
- */
-export async function assertPublicUrl(value: string, resolve: Resolver = defaultResolver): Promise<void> {
+/** Throws UrlPolicyError when the URL fails the policy. No network access. */
+export function assertPublicUrl(value: string): void {
     const reason = checkUrlSync(value);
     if (reason) throw new UrlPolicyError(`${reason} (${redactForMessage(value)})`);
-    const host = bareHost(new URL(value).hostname);
-    if (isIP(host)) return;
-    let addresses: Array<{ address: string }>;
-    try {
-        addresses = await resolve(host);
-    } catch {
-        return;
-    }
-    if (addresses.some((a) => isBlockedAddress(a.address))) {
-        throw new UrlPolicyError(`URL host resolves to a private, loopback or reserved address. (${redactForMessage(value)})`);
-    }
 }
 
 /** The host, for error messages: never echo a query string or credentials back. */
@@ -174,6 +162,6 @@ export function urlArguments(args: unknown): string[] {
 }
 
 /** Run assertPublicUrl over every URL argument of a tool call. */
-export async function assertPublicUrlArguments(args: unknown, resolve?: Resolver): Promise<void> {
-    for (const url of urlArguments(args)) await assertPublicUrl(url, resolve);
+export function assertPublicUrlArguments(args: unknown): void {
+    for (const url of urlArguments(args)) assertPublicUrl(url);
 }

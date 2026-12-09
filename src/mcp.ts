@@ -1080,9 +1080,9 @@ apply only the ones they approve.`,
         const session = sessionId ? sessionId.slice(0, 8) : "local";
         try {
             const parsed = tool.inputSchema.parse(args ?? {});
-            // Every URL the API will fetch must resolve to a public address.
+            // Every URL the API will fetch must be a public http(s) URL (no DNS lookup: see urlPolicy).
             try {
-                await assertPublicUrlArguments(parsed);
+                assertPublicUrlArguments(parsed);
             } catch (err) {
                 if (!(err instanceof UrlPolicyError)) throw err;
                 logEvent("tool.call", { tool: name, session, ok: false, ms: Date.now() - started, reason: "url_policy" });

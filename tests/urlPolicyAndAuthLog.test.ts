@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const dnsLookup = vi.hoisted(() => vi.fn());
+vi.mock("node:dns/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:dns/promises")>();
+  return { ...real, lookup: dnsLookup, default: { ...real, lookup: dnsLookup } };
+});
+
 vi.mock("@/utils/oauth", () => ({
   verifyAccessToken: vi.fn(),
 }));
@@ -18,14 +24,11 @@ import {
   urlArguments,
   isBlockedAddress,
   UrlPolicyError,
-  type Resolver,
 } from "@/utils/urlPolicy";
 import { httpUrl, siteDomain } from "@/utils/urlInput";
 import { extractAuth, authRejectedFields } from "@/http/handlers";
 import { keyFingerprint } from "@/utils/log";
 
-const resolvesTo = (...addresses: string[]): Resolver => async () => addresses.map((address) => ({ address }));
-const doesNotResolve: Resolver = async () => { throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" }); };
 
 describe("URL policy: literal and named hosts", () => {
   it.each([
@@ -93,37 +96,40 @@ describe("URL policy: literal and named hosts", () => {
   });
 });
 
-describe("URL policy: DNS resolution", () => {
-  it("refuses a public-looking name that resolves to a private address", async () => {
-    await expect(assertPublicUrl("https://rebind.example.com/", resolvesTo("10.0.0.7"))).rejects.toBeInstanceOf(UrlPolicyError);
-    await expect(assertPublicUrl("https://meta.example.com/", resolvesTo("169.254.169.254"))).rejects.toThrow(/private, loopback or reserved/);
-    await expect(assertPublicUrl("https://v6.example.com/", resolvesTo("::1"))).rejects.toBeInstanceOf(UrlPolicyError);
+describe("URL policy: no local DNS lookup", () => {
+  beforeEach(() => dnsLookup.mockReset());
+
+  // The local transports run on the user's machine. Split-horizon DNS, fake-IP
+  // proxies (198.18.0.0/15) and DNS filters (0.0.0.0) would make a local lookup
+  // refuse public sites, so the policy must judge only the URL itself.
+  it("accepts public host names without resolving them", () => {
+    expect(() => assertPublicUrl("https://www.example.com/page")).not.toThrow();
+    expect(() => assertPublicUrl("https://intranet-looking.example.co.uk/")).not.toThrow();
+    expect(dnsLookup).not.toHaveBeenCalled();
   });
 
-  it("refuses when any resolved address is private", async () => {
-    await expect(assertPublicUrl("https://mixed.example.com/", resolvesTo("93.184.216.34", "127.0.0.1"))).rejects.toBeInstanceOf(UrlPolicyError);
+  it("still refuses private literals, local names and credentials", () => {
+    expect(() => assertPublicUrl("http://169.254.169.254/latest/meta-data")).toThrow(UrlPolicyError);
+    expect(() => assertPublicUrl("http://10.0.0.7/")).toThrow(/private, loopback or reserved/);
+    expect(() => assertPublicUrl("http://[::1]/")).toThrow(UrlPolicyError);
+    expect(() => assertPublicUrl("http://printer.local/")).toThrow(/local or internal/);
+    expect(() => assertPublicUrl("https://user:pw@example.com/")).toThrow(/credentials/);
+    expect(dnsLookup).not.toHaveBeenCalled();
   });
 
-  it("accepts a name that resolves only to public addresses", async () => {
-    await expect(assertPublicUrl("https://example.com/", resolvesTo("93.184.216.34", "2606:2800:220:1::1"))).resolves.toBeUndefined();
+  it("never echoes the query string or credentials in the error", () => {
+    let err: Error | undefined;
+    try { assertPublicUrl("http://10.0.0.7/?token=secret123"); } catch (e) { err = e as Error; }
+    expect(err?.message).toContain("10.0.0.7");
+    expect(err?.message).not.toContain("secret123");
   });
 
-  it("lets an unresolvable name through for the API to report", async () => {
-    await expect(assertPublicUrl("https://nx.example.com/", doesNotResolve)).resolves.toBeUndefined();
-  });
-
-  it("never echoes the query string or credentials in the error", async () => {
-    const err = await assertPublicUrl("https://rebind.example.com/?token=secret123", resolvesTo("10.0.0.7")).catch((e) => e);
-    expect(err.message).toContain("rebind.example.com");
-    expect(err.message).not.toContain("secret123");
-  });
-
-  it("checks every URL argument of a tool call, including bare domains and lists", async () => {
+  it("checks every URL argument of a tool call, including bare domains and lists", () => {
     expect(urlArguments({ url: "https://a.example.com/", urls: ["https://b.example.com/"], domain: "c.example.com", other: "https://x/" }))
       .toEqual(["https://a.example.com/", "https://b.example.com/", "https://c.example.com"]);
-    const resolve: Resolver = async (host) => [{ address: host.startsWith("c.") ? "192.168.0.10" : "93.184.216.34" }];
-    await expect(assertPublicUrlArguments({ domain: "c.example.com" }, resolve)).rejects.toBeInstanceOf(UrlPolicyError);
-    await expect(assertPublicUrlArguments({ url: "https://a.example.com/" }, resolve)).resolves.toBeUndefined();
+    expect(() => assertPublicUrlArguments({ urls: ["https://a.example.com/", "http://127.0.0.1:8080/"] })).toThrow(UrlPolicyError);
+    expect(() => assertPublicUrlArguments({ domain: "c.example.com", url: "https://a.example.com/" })).not.toThrow();
+    expect(dnsLookup).not.toHaveBeenCalled();
   });
 });
 
