@@ -44,12 +44,12 @@ describe("httpUrl", () => {
 });
 
 describe("siteDomain", () => {
-  it.each(["example.test", "https://example.test", "www.example.test/path", "localhost:3000"])(
+  it.each(["example.test", "https://example.test", "www.example.test/path"])(
     "accepts %s",
     (value) => { expect(siteDomain().safeParse(value).success).toBe(true); },
   );
 
-  it.each(["javascript:alert(1)", "file:///etc", "", "ftp://example.test"])("refuses %s", (value) => {
+  it.each(["javascript:alert(1)", "file:///etc", "", "ftp://example.test", "localhost:3000", "http://10.0.0.5/"])("refuses %s", (value) => {
     expect(siteDomain().safeParse(value).success).toBe(false);
   });
 

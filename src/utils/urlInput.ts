@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkUrlSync } from "@/utils/urlPolicy";
 
 const MAX_URL_LENGTH = 2048;
 /** The audit service's own ceiling on pages per audit. */
@@ -15,14 +16,24 @@ const HTTP_SCHEME = /^https?:\/\//i;
 
 /** The upstreams only fetch http(s); any other scheme is a mistake or an injection. */
 export const httpUrl = () =>
-    z.string().max(MAX_URL_LENGTH).url().regex(HTTP_SCHEME, "Must be an http:// or https:// URL.");
+    z.string().max(MAX_URL_LENGTH).url().regex(HTTP_SCHEME, "Must be an http:// or https:// URL.")
+        .superRefine((value, ctx) => {
+            // Credentials and private/internal hosts (literal or by name). DNS is checked per call.
+            const reason = checkUrlSync(value);
+            if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: reason });
+        });
 
 /** Accepts a bare host (`example.com`) or an http(s) URL, matching what the API takes. */
 export const siteDomain = () =>
     z.string().min(1).max(MAX_URL_LENGTH).refine(
         (v) => toSiteUrl(v) !== null,
         "Must be a domain such as example.com, or an http:// or https:// URL.",
-    );
+    ).superRefine((value, ctx) => {
+        const url = toSiteUrl(value);
+        if (!url) return;
+        const reason = checkUrlSync(url.href);
+        if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: reason });
+    });
 
 function toSiteUrl(value: string): URL | null {
     const trimmed = value.trim();

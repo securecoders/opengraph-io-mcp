@@ -3,7 +3,7 @@ import { createServer as createHttpServer, request, type Server } from "node:htt
 import type { AddressInfo } from "node:net";
 import { createApp, resolveBindHost } from "@/http/app";
 import { extractAuth, handlePost, legacyAppIdAllowed, sessions } from "@/http/handlers";
-import { buildQueryParams, getBaseUrl } from "@/utils/og";
+import { buildQueryParams, credentialHeaders, getBaseUrl } from "@/utils/og";
 import { withAppId } from "@/utils/og-image-api";
 import { serviceUrl } from "@/utils/serviceUrl";
 
@@ -58,11 +58,17 @@ describe("legacy x-app-id", () => {
   );
 });
 
-describe("the caller's app_id cannot be overridden by an option", () => {
-  it("keeps the credential when options carry app_id", () => {
-    const qs = new URLSearchParams(buildQueryParams({ app_id: "someone-else", full_render: true }, KEY));
-    expect(qs.getAll("app_id")).toEqual([KEY]);
+describe("the caller's key stays out of the query string", () => {
+  it("drops credential parameters an option tries to set", () => {
+    const qs = new URLSearchParams(buildQueryParams({ app_id: "someone-else", "api-key": "x", API_KEY: "y", full_render: true }));
+    expect(qs.get("app_id")).toBeNull();
+    expect(qs.get("api-key")).toBeNull();
+    expect(qs.get("API_KEY")).toBeNull();
     expect(qs.get("full_render")).toBe("true");
+  });
+
+  it("sends the key in the api-key header", () => {
+    expect(credentialHeaders(KEY)).toEqual({ "api-key": KEY });
   });
 });
 
