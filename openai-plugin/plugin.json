@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "opengraph-io",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "description": "Read and inspect public web pages: Open Graph metadata, page content as Markdown, screenshots, brand identity, social images and Open Graph Audits, from OpenGraph.io.",
   "author": {
     "name": "OpenGraph.io",
