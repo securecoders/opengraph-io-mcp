@@ -1,0 +1,80 @@
+{
+  "version": 3,
+  "reasons": [
+    "timeout",
+    "site_unreachable",
+    "blocked_target",
+    "too_large",
+    "render_error",
+    "renderer_unavailable",
+    "upload_failed",
+    "invalid_request",
+    "gateway_timeout"
+  ],
+  "failureBudget": {
+    "feature": "screenshot",
+    "reasons": ["timeout", "too_large", "render_error"],
+    "windowSeconds": 600,
+    "free": 20,
+    "paid": 200,
+    "overLimitCredits": 1
+  },
+  "unknownReasonFallback": "render_error",
+  "warnings": [
+    "blank_page",
+    "site_blocked",
+    "site_error",
+    "selector_not_found",
+    "load_incomplete"
+  ],
+  "siteBlockedStatuses": [401, 403, 429],
+  "headers": {
+    "failureReason": "X-Failure-Reason",
+    "captureWarnings": "X-Capture-Warnings",
+    "targetStatus": "X-Target-Status"
+  },
+  "bodyKeys": {
+    "errorReason": "reason",
+    "successWarnings": "warnings",
+    "bffUpstreamReason": "upstreamReason",
+    "logCapture": "capture",
+    "incrementFailureReason": "failureReason",
+    "incrementFeature": "feature"
+  },
+  "logColumns": ["feature", "via", "statusCode", "failureReason"],
+  "via": ["api", "mcp", "dashboard"],
+  "mcpReferrer": "mcp",
+  "featureCases": [
+    ["/api/1.1/screenshot/https%3A%2F%2Fexample.com", "screenshot"],
+    ["/api/3.0/screenshot/https%3A%2F%2Fexample.com", "screenshot"],
+    ["/api/1.1/scrape/https%3A%2F%2Fexample.com", "scrape"],
+    ["/api/3.0/scrape/https%3A%2F%2Fexample.com", "scrape"],
+    ["/api/1.1/site/https%3A%2F%2Fexample.com", "site"],
+    ["/api/3.0/site/https%3A%2F%2Fexample.com", "site"],
+    ["/api/1.1/sites", "sites"],
+    ["/api/3.0/sites", "sites"],
+    ["/api/1.1/site/ai/seo/https%3A%2F%2Fexample.com", "ai"],
+    ["/api/1.1/site/ai/pwnie/https%3A%2F%2Fexample.com", "ai"],
+    ["/api/1.1/extract/https%3A%2F%2Fexample.com", "extract"],
+    ["/api/3.0/extract/https%3A%2F%2Fexample.com", "extract"],
+    ["/api/1.1/markdown/https%3A%2F%2Fexample.com", "markdown"],
+    ["/api/3.0/markdown/https%3A%2F%2Fexample.com", "markdown"],
+    ["/api/1.1/text/https%3A%2F%2Fexample.com", "text"],
+    ["/api/3.0/text/https%3A%2F%2Fexample.com", "text"],
+    ["/api/1.1/query/https%3A%2F%2Fexample.com", "query"],
+    ["/api/3.0/query/https%3A%2F%2Fexample.com", "query"],
+    ["/api/1.1/link-preview/https%3A%2F%2Fexample.com", "link-preview"],
+    ["/api/3.0/link-preview/https%3A%2F%2Fexample.com", "link-preview"],
+    ["/api/1.1/oembed", "oembed"],
+    ["/api/3.0/oembed", "oembed"],
+    ["/api/1.1/brand/https%3A%2F%2Fexample.com", "brand"],
+    ["/api/1.1/analysis/https%3A%2F%2Fexample.com", "analysis"],
+    ["/api/1.1/bulk", "bulk"],
+    ["/api/3.0/bulk", "bulk"],
+    ["/api/1.0/site/https%3A%2F%2Fexample.com", "other"],
+    ["/api/2.1/extract/https%3A%2F%2Fexample.com", "other"],
+    ["/image-gen/sessions", "image-gen"],
+    ["/ping", "other"],
+    ["", "other"]
+  ]
+}

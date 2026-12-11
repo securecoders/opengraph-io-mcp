@@ -2,9 +2,15 @@ import BaseTool from "@/tools/base";
 import { ToolNames } from "@/tools/constants";
 import { z } from "zod";
 import { httpUrl } from "@/utils/urlInput";
-import { getScreenshotUrl } from "@/utils/og";
+import { getScreenshotUrl, SCREENSHOT_FORMATS, SCREENSHOT_PRESETS, ScreenshotPreset } from "@/utils/og";
 import { formatScreenshot, formatError, toResult } from "@/utils/format";
 import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+
+const PRESET_LIST = Object.entries(SCREENSHOT_PRESETS).map(([k, size]) => `${k} (${size})`).join(", ");
+const PRESET_BY_SIZE: Record<string, ScreenshotPreset> = Object.fromEntries(
+    Object.entries(SCREENSHOT_PRESETS).map(([k, size]) => [size, k as ScreenshotPreset]),
+);
+const PRESET_KEYS = Object.keys(SCREENSHOT_PRESETS) as [ScreenshotPreset, ...ScreenshotPreset[]];
 
 class GetOgScreenshotTool extends BaseTool {
     private appId: string;
@@ -17,7 +23,7 @@ class GetOgScreenshotTool extends BaseTool {
     name = ToolNames.GET_OG_SCREENSHOT;
     description =
         "Capture a screenshot of any URL via the OpenGraph.io API (v3). " +
-        "Supports full-page or viewport captures, custom viewport dimensions, dark mode, " +
+        "Supports full-page or viewport captures, four viewport size presets (" + PRESET_LIST + "), dark mode, " +
         "image format/quality control, cookie-banner dismissal, and CSS selector-based element targeting or exclusion.\n\n" +
         "Returns a `screenshotUrl` — a hosted URL pointing to the screenshot image file, not inline image data. " +
         "Use this URL directly in a browser, an <img> tag, or pass it to another tool.\n\n" +
@@ -43,20 +49,30 @@ class GetOgScreenshotTool extends BaseTool {
         full_page: z.boolean().optional().describe(
             "Capture the full scrollable page height. Defaults to false (viewport only).",
         ),
-        format: z.enum(["jpg", "png", "webp"]).optional().describe(
-            "Image format. Defaults to 'jpg'.",
+        // jpg was the old name; og-api only accepts jpeg.
+        format: z.preprocess(
+            (v) => (v === "jpg" ? "jpeg" : v),
+            z.enum(SCREENSHOT_FORMATS),
+        ).optional().describe(
+            "Image format: jpeg, png or webp. Defaults to jpeg.",
         ),
-        dimensions: z.string().optional().describe(
-            "Viewport dimensions as WxH (e.g. '1280x800'). Defaults to '1366x768'.",
+        // The WxH strings are what earlier releases accepted.
+        dimensions: z.preprocess(
+            (v) => (typeof v === "string" && Object.prototype.hasOwnProperty.call(PRESET_BY_SIZE, v) ? PRESET_BY_SIZE[v] : v),
+            z.enum(PRESET_KEYS, {
+                errorMap: () => ({ message: `dimensions must be one of ${PRESET_LIST}.` }),
+            }),
+        ).optional().describe(
+            `Viewport size preset: ${PRESET_LIST}. Defaults to md. Other sizes are not supported.`,
         ),
-        quality: z.number().int().min(1).max(100).optional().describe(
-            "Image compression quality 1–100. Only applies to jpg/webp. Defaults to 80.",
+        quality: z.number().int().min(10).max(80).optional().describe(
+            "Image quality 10–80, rounded to steps of 10. Only applies to jpeg and webp. Defaults to 80.",
         ),
         dark_mode: z.boolean().optional().describe(
             "Enable dark mode (prefers-color-scheme: dark). Defaults to false.",
         ),
         block_cookie_banner: z.boolean().optional().describe(
-            "Attempt to dismiss cookie consent banners before capturing. Defaults to false.",
+            "Dismiss cookie consent banners before capturing. Defaults to true; set false to keep them.",
         ),
         selector: z.string().optional().describe(
             "CSS selector — crop the screenshot to just this element.",
@@ -65,59 +81,26 @@ class GetOgScreenshotTool extends BaseTool {
             "Comma-separated CSS selectors to hide (set visibility: hidden) before capturing.",
         ),
         hideSelectors: z.boolean().optional().describe(
-            "Whether to apply the exclude_selectors hiding. Defaults to true when exclude_selectors is set.",
+            "Only with selector: dim and grey out everything except the chosen element. Defaults to false.",
         ),
-        capture_delay: z.number().int().min(0).max(10000).optional().describe(
-            "Milliseconds to wait after page load before capturing (0–10 000). Defaults to 0.",
+        capture_delay: z.number().int().min(0).max(10000).transform((ms) => Math.min(ms, 5000)).optional().describe(
+            "Milliseconds to wait after page load before capturing (0–5 000; higher values are capped at 5 000). Defaults to 0.",
         ),
         navigationTimeout: z.number().int().min(1000).max(60000).optional().describe(
-            "Navigation timeout in milliseconds (1 000–60 000). Defaults to 30 000.",
+            "Navigation timeout in milliseconds. Defaults to 10 000; values above about 20 000 are capped by the renderer.",
         ),
-        // Fetch/proxy common params
         cache_ok: z.boolean().optional().describe(
             "Use cached results. Set to false to bypass cache. Defaults to true.",
-        ),
-        max_cache_age: z.number().int().min(0).optional().describe(
-            "Maximum cache age in milliseconds. Defaults to 432000000 (5 days).",
-        ),
-        full_render: z.boolean().optional().describe(
-            "Fully render the page with JavaScript before capturing. Defaults to true for screenshots.",
-        ),
-        wait_for_selector: z.string().optional().describe(
-            "CSS selector to wait for before capturing.",
-        ),
-        accept_lang: z.string().optional().describe(
-            "Accept-Language header for the outbound request. Defaults to 'auto'.",
-        ),
-        use_proxy: z.boolean().optional().describe(
-            "Route the request through a standard proxy.",
-        ),
-        use_premium: z.boolean().optional().describe(
-            "Route the request through a premium proxy.",
-        ),
-        use_superior: z.boolean().optional().describe(
-            "Route the request through a superior-tier proxy.",
-        ),
-        proxy_country: z.string().optional().describe(
-            "Two-letter ISO country code for geo-targeted proxy exit node (e.g. 'US', 'GB').",
-        ),
-        auto_proxy: z.boolean().optional().describe(
-            "Automatically escalate to a proxy if the direct request fails. Defaults to true on v3.",
-        ),
-        retry: z.boolean().optional().describe(
-            "Automatically retry failed requests. Defaults to true on v3.",
-        ),
-        max_retries: z.number().int().min(1).max(4).optional().describe(
-            "Maximum number of retry attempts (1–4). Defaults to 4.",
         ),
     });
 
     outputSchema = z.object({
         url:           z.string().describe("Source URL that was screenshotted"),
         screenshotUrl: z.string().describe("Hosted URL of the screenshot image"),
-        dimensions:    z.string().optional(),
-        format:        z.string().optional(),
-        fullPage:      z.boolean().optional(),
+        dimensions:    z.string().optional().describe("Viewport preset requested; the API does not confirm it"),
+        format:        z.string().optional().describe("Image format requested; the API does not confirm it"),
+        fullPage:      z.boolean().optional().describe("Whether a full-page capture was requested"),
+        warnings:      z.array(z.string()).optional().describe("Capture warnings, e.g. blank_page or site_blocked"),
     });
 
     async execute(args: z.infer<typeof this.inputSchema>): Promise<CallToolResult> {
@@ -128,9 +111,10 @@ class GetOgScreenshotTool extends BaseTool {
                 formatScreenshot(url, {
                     screenshotUrl: result.screenshotUrl,
                     message:       result.message,
-                    dimensions:    args.dimensions,
-                    format:        args.format,
-                    fullPage:      args.full_page,
+                    dimensions:    options.dimensions,
+                    format:        options.format,
+                    fullPage:      options.full_page,
+                    warnings:      result.warnings,
                 }),
             );
         } catch (error: unknown) {

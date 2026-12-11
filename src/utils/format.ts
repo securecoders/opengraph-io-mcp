@@ -214,33 +214,52 @@ export function formatScrape(url: string, html: string): FormatResult {
 export interface ScreenshotPayload {
     screenshotUrl: string;
     message?:      string;
+    /** As sent to the API, not confirmed by it. */
     dimensions?:   string;
     format?:       string;
     fullPage?:     boolean;
+    warnings?:     string[];
 }
+
+/** Capture warnings og-api may return with an image (shared screenshot contract). */
+export const SCREENSHOT_WARNING_TEXT: Record<string, string> = {
+    blank_page:         "The page looked blank when it was captured.",
+    site_blocked:       "The site refused the visit, so the image may show an error or a bot check instead of the page.",
+    site_error:         "The site answered with an error, so the image may show an error page.",
+    selector_not_found: "The element you asked for was not found on the page.",
+    load_incomplete:    "The page had not finished loading, so parts of it may be missing.",
+};
 
 export function formatScreenshot(url: string, payload: ScreenshotPayload): FormatResult {
     const { screenshotUrl, dimensions, format, fullPage } = payload;
     const domain = domainFromUrl(url);
+    const warnings = (payload.warnings ?? []).filter(
+        (w) => Object.prototype.hasOwnProperty.call(SCREENSHOT_WARNING_TEXT, w),
+    );
 
-    const meta = metaLine([
-        dimensions              ?? null,
-        format                  ? format.toUpperCase() : null,
-        fullPage                ? 'full page' : 'viewport',
+    const requested = metaLine([
+        dimensions ?? null,
+        format     ? format.toUpperCase() : null,
+        fullPage   ? 'full page' : null,
     ]);
 
-    const markdown = [
+    const lines = [
         `## Screenshot`,
         `**${domain}**`,
         '',
-        meta,
-        '',
-        `[View screenshot](${screenshotUrl})`,
-    ].join('\n');
+    ];
+    if (requested) lines.push(`Requested: ${requested}`, '');
+    if (warnings.length) {
+        lines.push('**Warnings:**', ...warnings.map((w) => `- ${SCREENSHOT_WARNING_TEXT[w]}`), '');
+    }
+    lines.push(`[View screenshot](${screenshotUrl})`);
 
     return {
-        markdown,
-        structured: { url, screenshotUrl, dimensions, format, fullPage },
+        markdown: lines.join('\n'),
+        structured: {
+            url, screenshotUrl, dimensions, format, fullPage,
+            ...(warnings.length ? { warnings } : {}),
+        },
     };
 }
 
