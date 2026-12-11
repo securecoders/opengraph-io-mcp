@@ -82,21 +82,31 @@ export interface SiteOptions extends CommonOgOptions {
     use_ai?: boolean;
 }
 
-export interface ScreenshotOptions extends CommonOgOptions {
+export const SCREENSHOT_FORMATS = ['jpeg', 'png', 'webp'] as const;
+
+export const SCREENSHOT_PRESETS = {
+    xs: '375x812',
+    sm: '1024x768',
+    md: '1366x768',
+    lg: '1920x1080',
+} as const;
+
+export type ScreenshotPreset = keyof typeof SCREENSHOT_PRESETS;
+
+/** The screenshot route ignores the proxy, retry and render options, so they are not offered. */
+export interface ScreenshotOptions {
+    cache_ok?: boolean;
     full_page?: boolean;
-    format?: string;
-    dimensions?: string;
+    format?: typeof SCREENSHOT_FORMATS[number];
+    dimensions?: ScreenshotPreset;
     quality?: number;
     dark_mode?: boolean;
     block_cookie_banner?: boolean;
     selector?: string;
     /** Comma-separated CSS selectors to hide before capture. */
     exclude_selectors?: string;
-    /** Whether to hide matched selectors. */
     hideSelectors?: boolean;
-    /** Delay in ms before capturing. */
     capture_delay?: number;
-    /** Navigation timeout in ms (1000–60000). */
     navigationTimeout?: number;
 }
 
@@ -201,11 +211,13 @@ export function credentialHeaders(appId: string): Record<string, string> {
     return { 'api-key': appId };
 }
 
-export function buildQueryParams(options: Record<string, any>): string {
+export function buildQueryParams(
+    options: Record<string, any>,
+    { defaultAcceptLang = true }: { defaultAcceptLang?: boolean } = {},
+): string {
     const params = new URLSearchParams();
 
-    // Default accept_lang to 'auto' when not explicitly provided
-    if (options.accept_lang === undefined) {
+    if (defaultAcceptLang && options.accept_lang === undefined) {
         params.set('accept_lang', 'auto');
     }
 
@@ -263,24 +275,56 @@ export const scrapeSite = async (
 const OGScreenshotResponseSchema = z.object({
     screenshotUrl: z.string(),
     message: z.string().optional(),
+    warnings: z.array(z.string()).optional().catch(undefined),
 });
+
+/** Failure reasons og-api may put in a screenshot error body (shared screenshot contract). */
+export const SCREENSHOT_FAILURE_TEXT: Record<string, string> = {
+    timeout:              "The page did not finish loading in time.",
+    site_unreachable:     "The site could not be reached.",
+    blocked_target:       "That address cannot be captured.",
+    too_large:            "The screenshot was too large to return. Try a smaller size or turn off full page.",
+    render_error:         "The page could not be captured.",
+    renderer_unavailable: "The screenshot service is busy or unavailable. Try again shortly.",
+    upload_failed:        "The screenshot was taken but could not be stored. Try again.",
+    invalid_request:      "The request options were rejected.",
+    gateway_timeout:      "The screenshot service did not answer in time.",
+};
+
+async function throwScreenshotFailed(response: Response): Promise<never> {
+    const body = await readErrorBody(SERVICE, response) as any;
+    const prefix = `Screenshot API request failed: ${response.status} ${response.statusText}`;
+    const known = (r: unknown): r is string =>
+        typeof r === "string" && Object.prototype.hasOwnProperty.call(SCREENSHOT_FAILURE_TEXT, r);
+    // The gateway's own 504 has an empty body and names the reason only in a header.
+    const header = response.headers?.get?.("x-failure-reason");
+    const reason = known(body?.reason) ? body.reason : known(header) ? header : undefined;
+    const detail = upstreamDetail(body, response.status);
+
+    if (reason) {
+        const line = SCREENSHOT_FAILURE_TEXT[reason];
+        const extra = reason === "invalid_request" && detail ? ` ${detail}` : "";
+        throw new Error(`${prefix} — ${line}${extra}`);
+    }
+    throw new Error(`${prefix}${detail ? ` — ${detail}` : ''}`);
+}
 
 /** Capture a screenshot and return the hosted URL via /api/3.0/screenshot. */
 export const getScreenshotUrl = async (
     url: string,
     app_id?: string,
     options: ScreenshotOptions = {},
-): Promise<{ screenshotUrl: string; message?: string }> => {
+): Promise<{ screenshotUrl: string; message?: string; warnings?: string[] }> => {
     const actualAppId = getAppId(app_id);
     if (!actualAppId) {
         throw new Error("OpenGraph app_id is required. Provide it as an argument or set OPENGRAPH_APP_ID environment variable.");
     }
-    const qs = buildQueryParams(options);
+    const qs = buildQueryParams(options, { defaultAcceptLang: false });
     const response = await ogFetch(
         `${getBaseUrl()}/api/${API_VERSIONS.screenshot}/screenshot/${encodeURIComponent(url)}?${qs}`,
         { headers: { ...credentialHeaders(actualAppId), "Referrer": "mcp" } },
     );
-    if (!response.ok) await throwFailed("Screenshot API", response);
+    if (!response.ok) await throwScreenshotFailed(response);
     const data = await readJson(SERVICE, response);
     return OGScreenshotResponseSchema.parse(data);
 };
