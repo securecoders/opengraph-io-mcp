@@ -27,7 +27,7 @@
         "defaultPrompt": [
           "How will https://github.com look when shared on social media?",
           "Take a screenshot of https://www.wikipedia.org",
-          "What logo, colors and fonts does stripe.com use?"
+          "What logo, colors and fonts does asana.com use?"
         ],
         "logo": "./assets/logo.svg",
         "composerIcon": "./assets/logo.svg"
@@ -55,9 +55,9 @@
             },
             {
               "description": "Brand identity for a company domain",
-              "prompt": "What logo, brand colors and fonts does stripe.com use?",
+              "prompt": "What logo, brand colors and fonts does asana.com use?",
               "tools_triggered": "getBrandIntelligence",
-              "expected_behavior": "Calls getBrandIntelligence for stripe.com and reports the logo URL, main brand colors as hex values and font families."
+              "expected_behavior": "Calls getBrandIntelligence for asana.com and reports the logo URL, main brand colors as hex values and font families."
             },
             {
               "description": "Single page social metadata audit",
