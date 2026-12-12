@@ -54,8 +54,8 @@ For diagram iterations:
 2. Be explicit about visual issues (e.g., "the left edge is clipped")`;
 
     inputSchema = z.object({
-        sessionId: z.string().uuid().describe("The session UUID containing the image to iterate on"),
-        assetId: z.string().uuid().describe("The asset UUID of the image to iterate on"),
+        sessionId: z.guid().describe("The session UUID containing the image to iterate on"),
+        assetId: z.guid().describe("The asset UUID of the image to iterate on"),
         prompt: z.string().describe(
             "Detailed instruction for the iteration. Be specific about what to change. " +
             "Examples: 'Change the primary color to #0033A0', 'Add a subtle drop shadow'"

@@ -59,9 +59,7 @@ class GetOgScreenshotTool extends BaseTool {
         // The WxH strings are what earlier releases accepted.
         dimensions: z.preprocess(
             (v) => (typeof v === "string" && Object.prototype.hasOwnProperty.call(PRESET_BY_SIZE, v) ? PRESET_BY_SIZE[v] : v),
-            z.enum(PRESET_KEYS, {
-                errorMap: () => ({ message: `dimensions must be one of ${PRESET_LIST}.` }),
-            }),
+            z.enum(PRESET_KEYS, { message: `dimensions must be one of ${PRESET_LIST}.` }),
         ).optional().describe(
             `Viewport size preset: ${PRESET_LIST}. Defaults to md. Other sizes are not supported.`,
         ),

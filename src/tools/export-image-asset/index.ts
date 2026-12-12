@@ -39,8 +39,8 @@ To save to disk (local/stdio only):
   exportImageAsset(sessionId="...", assetId="...", destinationPath="logo.png")`;
 
     inputSchema = z.object({
-        sessionId: z.string().uuid().describe("The session UUID containing the asset"),
-        assetId: z.string().uuid().describe("The asset UUID to export"),
+        sessionId: z.guid().describe("The session UUID containing the asset"),
+        assetId: z.guid().describe("The asset UUID to export"),
         destinationPath: z.string().max(1024).optional().describe(
             "Optional file name or path inside the export folder (~/Downloads/opengraph-mcp, or MCP_EXPORT_DIR). " +
             "Only works when the server is running locally (stdio transport)."

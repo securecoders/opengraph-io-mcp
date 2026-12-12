@@ -121,9 +121,9 @@ class GetOgDataTool extends BaseTool {
     outputSchema = z.object({
         provenance: provenanceSchema,
         url:          z.string(),
-        hybridGraph:  z.any().describe("Best-of merged metadata from all sources"),
-        openGraph:    z.any().describe("Raw Open Graph tag values"),
-        htmlInferred: z.any().describe("HTML-inferred fallback values"),
+        hybridGraph:  z.any().optional().describe("Best-of merged metadata from all sources"),
+        openGraph:    z.any().optional().describe("Raw Open Graph tag values"),
+        htmlInferred: z.any().optional().describe("HTML-inferred fallback values"),
         requestInfo:  z.any().optional().describe("Fetch details: cache status, response code, redirects, host, content type and length"),
     });
 

@@ -33,7 +33,7 @@ Use this to:
 - Understand the generation history and toolchains used`;
 
     inputSchema = z.object({
-        sessionId: z.string().uuid().describe("The session UUID to inspect"),
+        sessionId: z.guid().describe("The session UUID to inspect"),
     });
 
     outputSchema = z.object({

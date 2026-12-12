@@ -56,7 +56,7 @@ class PreviewPageAuditTool extends BaseTool {
             warningIssues:  z.number(),
             passedChecks:   z.number(),
         }).optional(),
-        checks:   z.record(z.any()).optional().describe("Individual check results keyed by check name"),
+        checks:   z.record(z.string(), z.any()).optional().describe("Individual check results keyed by check name"),
         issues:   z.array(z.any()).optional().describe("Issues found on the page with severity and guidance"),
         previews: z.any().optional().describe("Social card mock previews: facebook, twitter, linkedin, google"),
     });

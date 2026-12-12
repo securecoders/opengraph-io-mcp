@@ -38,7 +38,7 @@ class GetConnectionContextTool extends BaseTool {
     outputSchema = z.object({
         organizationId:   z.string().nullable(),
         organizationName: z.string().nullable(),
-        entitlements:     z.record(z.boolean()),
+        entitlements:     z.record(z.string(), z.boolean()),
     });
 
     async execute(): Promise<CallToolResult> {

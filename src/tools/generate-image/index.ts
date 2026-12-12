@@ -229,7 +229,7 @@ CROPPING OPTIONS:
         projectContext: z.string().optional().describe("Description of the project this image is for"),
         brandColors: z.array(z.string()).optional().describe("Brand colors as hex codes (e.g., ['#0033A0', '#FF8C00'])"),
         stylePreferences: z.string().optional().describe("Style preferences: 'modern', 'minimalist', 'corporate', etc."),
-        referenceAssetId: z.string().uuid().optional().describe("Asset UUID to use as style reference"),
+        referenceAssetId: z.guid().optional().describe("Asset UUID to use as style reference"),
         
         // Diagram-specific
         diagramSyntax: z.enum(["mermaid", "d2", "vega"]).optional().describe("Preferred diagram syntax"),

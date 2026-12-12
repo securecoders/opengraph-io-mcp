@@ -96,7 +96,7 @@ class GetOgQueryTool extends BaseTool {
         provenance: provenanceSchema,
         url:      z.string(),
         question: z.string(),
-        result:   z.any().describe("AI-generated answer. May be a string or structured object."),
+        result:   z.any().optional().describe("AI-generated answer. May be a string or structured object."),
     });
 
     async execute(args: z.infer<typeof this.inputSchema>): Promise<CallToolResult> {
