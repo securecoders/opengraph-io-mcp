@@ -37,7 +37,7 @@ class GetMonitoringScheduleTool extends BaseTool {
 
     outputSchema = z.object({
         websiteId: z.string(),
-        schedule:  z.any().nullable(),
+        schedule:  z.any().nullable().optional(),
     });
 
     async execute(args: z.infer<typeof this.inputSchema>): Promise<CallToolResult> {

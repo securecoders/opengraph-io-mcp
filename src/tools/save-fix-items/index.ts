@@ -45,7 +45,7 @@ class SaveFixItemsTool extends BaseTool {
     });
 
     outputSchema = z.object({
-        auditId: z.string(), pageUrl: z.string(), saved: z.number(), result: z.any().nullable(),
+        auditId: z.string(), pageUrl: z.string(), saved: z.number(), result: z.any().nullable().optional(),
     });
 
     async execute(args: z.infer<typeof this.inputSchema>): Promise<CallToolResult> {

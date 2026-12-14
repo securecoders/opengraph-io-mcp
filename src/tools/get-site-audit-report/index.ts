@@ -65,7 +65,7 @@ class GetSiteAuditReportTool extends BaseTool {
             score:        z.number().nullable().optional(),
             pageTitle:    z.string().nullable().optional(),
             issues:       z.array(z.any()).optional(),
-            checks:       z.record(z.any()).optional(),
+            checks:       z.record(z.string(), z.any()).optional(),
             previews:     z.any().optional(),
             aiAnalysis:   z.any().optional(),
         })).optional().describe("Per-page scores, checks, issues, and social previews"),

@@ -88,8 +88,9 @@ getOgExtract
 
 getOgScreenshot
   Capture a page as an image. Returns screenshotUrl — a hosted URL to the screenshot file,
-  not inline image data. Supports full-page capture, custom viewport, dark mode, and
-  cookie-banner dismissal.
+  not inline image data. Supports full-page capture, four viewport presets (xs 375x812,
+  sm 1024x768, md 1366x768, lg 1920x1080), dark mode, and cookie-banner dismissal (on by
+  default). Takes only cache_ok of the fetch parameters below.
 
 getOgQuery
   Ask a natural-language question about a page's content and receive an AI-generated answer.
@@ -202,7 +203,7 @@ const LOCAL_NOTE =
 
 // Kept equal to package.json by tests/packaging.test.ts (rootDir keeps package.json out of reach).
 export const SERVER_NAME = "opengraph-io-mcp";
-export const SERVER_VERSION = "3.5.0";
+export const SERVER_VERSION = "3.5.1";
 
 export const createServer = ({ local = false }: ServerOptions = {}) => {
     const mcpServer = new McpServer(

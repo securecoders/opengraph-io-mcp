@@ -44,8 +44,8 @@ class GetSiteAuditChangesTool extends BaseTool {
     outputSchema = z.object({
         provenance: provenanceSchema,
         auditId:    z.string(),
-        diff:       z.any().nullable(),
-        priorities: z.any().nullable(),
+        diff:       z.any().nullable().optional(),
+        priorities: z.any().nullable().optional(),
         degraded:   z.string().nullable().optional(),
     });
 

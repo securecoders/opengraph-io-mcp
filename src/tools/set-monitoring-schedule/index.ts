@@ -81,7 +81,7 @@ class SetMonitoringScheduleTool extends BaseTool {
 
     outputSchema = z.object({
         websiteId: z.string(),
-        schedule:  z.any().nullable(),
+        schedule:  z.any().nullable().optional(),
         enabled:   z.boolean(),
     });
 

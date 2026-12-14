@@ -87,7 +87,7 @@ class GetBrandIntelligenceTool extends BaseTool {
         url:     z.string(),
         // Sections the caller turned off are absent, and custom/_meta are
         // conditional, so the profile is left open rather than pinned.
-        profile: z.record(z.any()).describe(
+        profile: z.record(z.string(), z.any()).describe(
             "The brand profile: brand, identity, products, audiences, positioning, messaging, voice, " +
             "visual, links, plus custom and _meta when requested.",
         ),
