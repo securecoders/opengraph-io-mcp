@@ -16,19 +16,23 @@ class GetOgScrapeDataTool extends BaseTool {
 
     name = ToolNames.GET_OG_SCRAPE_DATA;
     description =
-        "Scrape and return the raw HTML of a URL via the OpenGraph.io API (v3). " +
-        "Returns the complete page HTML — use this when you need to do your own parsing, extract all links, " +
-        "inspect the DOM structure, or feed raw markup into another tool or model. " +
+        "Fetch a URL through the OpenGraph.io API (v3) and return the page's raw HTML as it was served, not JSON. " +
+        "Use it when you need to do your own parsing, extract all links, inspect the DOM structure, " +
+        "or feed raw markup into another tool or model. " +
         "The text response includes the first 3 000 characters; the full HTML is in the structured `html` field.\n\n" +
-        "For JS-heavy or single-page applications set `full_render: true` to guarantee JavaScript execution " +
+        "Every call fetches the page fresh; results are not cached. " +
+        "When a retry moves up to a proxy level and succeeds, you are charged once, for the level that worked; " +
+        "the attempts before it are not charged. " +
+        "A failure names what went wrong and what to try next.\n\n" +
+        "For pages built with JavaScript, such as single page apps, set `full_render: true` so the page runs in a browser " +
         "before the HTML is captured. For most sites, the default `auto_render` handles this automatically.\n\n" +
         "Pick the right tool:\n" +
         "  getOgData        → Open Graph tags, social preview metadata (title, description, image, favicon)\n" +
-        "  getOgMarkdown    → Clean readable text / article prose — ideal for feeding into an LLM\n" +
-        "  getOgScrapeData  → Raw HTML — use when you need to do your own parsing or link extraction\n" +
+        "  getOgMarkdown    → Clean readable text or article prose, ideal for feeding into an LLM\n" +
+        "  getOgScrapeData  → Raw HTML, for your own parsing or link extraction\n" +
         "  getOgExtract     → Targeted elements by tag (html_elements) or named CSS selectors (selectors)\n" +
         "  getOgScreenshot  → Visual capture of a page as an image\n" +
-        "  getOgQuery       → Natural-language question answered from page content (100–200 credits/request)";
+        "  getOgQuery       → Natural language question answered from page content (100 to 200 credits per request)";
 
     annotations = {
         title: "Scrape HTML",
@@ -41,10 +45,10 @@ class GetOgScrapeDataTool extends BaseTool {
     inputSchema = z.object({
         url: httpUrl().describe("URL of the webpage to scrape."),
         cache_ok: z.boolean().optional().describe(
-            "Use cached results. Set to false to bypass cache and get fresh data. Defaults to true.",
+            "Accepted but has no effect on this tool: scrape results are never cached, so every call fetches the page fresh.",
         ),
         max_cache_age: z.number().int().min(0).optional().describe(
-            "Maximum cache age in milliseconds. Results older than this will be re-fetched. Defaults to 432000000 (5 days).",
+            "Accepted but has no effect on this tool: scrape results are never cached.",
         ),
         full_render: z.boolean().optional().describe(
             "Forces a full browser execution pass on every request regardless of page type. " +

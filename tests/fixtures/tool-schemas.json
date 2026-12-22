@@ -176,7 +176,7 @@
     },
     {
       "name": "getOgScrapeData",
-      "description": "Scrape and return the raw HTML of a URL via the OpenGraph.io API (v3). Returns the complete page HTML — use this when you need to do your own parsing, extract all links, inspect the DOM structure, or feed raw markup into another tool or model. The text response includes the first 3 000 characters; the full HTML is in the structured `html` field.\n\nFor JS-heavy or single-page applications set `full_render: true` to guarantee JavaScript execution before the HTML is captured. For most sites, the default `auto_render` handles this automatically.\n\nPick the right tool:\n  getOgData        → Open Graph tags, social preview metadata (title, description, image, favicon)\n  getOgMarkdown    → Clean readable text / article prose — ideal for feeding into an LLM\n  getOgScrapeData  → Raw HTML — use when you need to do your own parsing or link extraction\n  getOgExtract     → Targeted elements by tag (html_elements) or named CSS selectors (selectors)\n  getOgScreenshot  → Visual capture of a page as an image\n  getOgQuery       → Natural-language question answered from page content (100–200 credits/request)",
+      "description": "Fetch a URL through the OpenGraph.io API (v3) and return the page's raw HTML as it was served, not JSON. Use it when you need to do your own parsing, extract all links, inspect the DOM structure, or feed raw markup into another tool or model. The text response includes the first 3 000 characters; the full HTML is in the structured `html` field.\n\nEvery call fetches the page fresh; results are not cached. When a retry moves up to a proxy level and succeeds, you are charged once, for the level that worked; the attempts before it are not charged. A failure names what went wrong and what to try next.\n\nFor pages built with JavaScript, such as single page apps, set `full_render: true` so the page runs in a browser before the HTML is captured. For most sites, the default `auto_render` handles this automatically.\n\nPick the right tool:\n  getOgData        → Open Graph tags, social preview metadata (title, description, image, favicon)\n  getOgMarkdown    → Clean readable text or article prose, ideal for feeding into an LLM\n  getOgScrapeData  → Raw HTML, for your own parsing or link extraction\n  getOgExtract     → Targeted elements by tag (html_elements) or named CSS selectors (selectors)\n  getOgScreenshot  → Visual capture of a page as an image\n  getOgQuery       → Natural language question answered from page content (100 to 200 credits per request)",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -188,11 +188,11 @@
             "description": "URL of the webpage to scrape."
           },
           "cache_ok": {
-            "description": "Use cached results. Set to false to bypass cache and get fresh data. Defaults to true.",
+            "description": "Accepted but has no effect on this tool: scrape results are never cached, so every call fetches the page fresh.",
             "type": "boolean"
           },
           "max_cache_age": {
-            "description": "Maximum cache age in milliseconds. Results older than this will be re-fetched. Defaults to 432000000 (5 days).",
+            "description": "Accepted but has no effect on this tool: scrape results are never cached.",
             "type": "integer",
             "minimum": 0
           },

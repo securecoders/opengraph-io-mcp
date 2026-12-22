@@ -76,7 +76,8 @@ getOgMarkdown
 
 getOgScrapeData
   Fetch the raw HTML of a URL. Use for custom parsing, link extraction, or when you need the
-  full DOM structure. Returns the full HTML in the structured 'html' field.
+  full DOM structure. Returns the full HTML in the structured 'html' field. Never cached: every
+  call fetches the page fresh.
 
 getOgExtract
   Pull specific content from a page. Two modes:
@@ -109,7 +110,8 @@ FETCH PARAMETERS (available on most data tools):
   auto_render     — default on: detects JS-heavy pages and re-fetches with browser rendering
   full_render     — forces browser rendering on every request; use when auto_render is insufficient
   use_proxy / use_premium / use_superior — proxy tiers for geo-restricted or bot-protected pages
-  cache_ok / max_cache_age — control response caching (defaults: true / 5 days)
+  cache_ok / max_cache_age — control response caching (defaults: true / 5 days); no effect on
+                             getOgScrapeData, which is never cached
   retry / max_retries / retry_escalate — automatic retry with proxy escalation on failure
 
 OPEN GRAPH AUDIT TOOLS (require OAuth + a plan that includes Open Graph Audit):
@@ -203,7 +205,7 @@ const LOCAL_NOTE =
 
 // Kept equal to package.json by tests/packaging.test.ts (rootDir keeps package.json out of reach).
 export const SERVER_NAME = "opengraph-io-mcp";
-export const SERVER_VERSION = "3.5.1";
+export const SERVER_VERSION = "3.5.2";
 
 export const createServer = ({ local = false }: ServerOptions = {}) => {
     const mcpServer = new McpServer(
