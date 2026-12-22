@@ -303,6 +303,28 @@ describe("screenshot failures", () => {
   });
 });
 
+// Exact outputs recorded before the failure text was shared with scrape (MCP 3.5.2);
+// the shared code must not change a single character of what screenshot callers see.
+describe("screenshot failure output is unchanged", () => {
+  const P = "## Could not complete request\n\n**Screenshot URL** — Screenshot API request failed: ";
+  it.each([
+    [{ error: { message: "x" }, reason: "timeout" }, 502, "Bad Gateway", {}, "502 Bad Gateway — The page did not finish loading in time."],
+    [{ error: { message: "quality must be between 10 and 80" }, reason: "invalid_request" }, 400, "Bad Request", {},
+      "400 Bad Request — The request options were rejected. quality must be between 10 and 80"],
+    ["", 504, "Gateway Timeout", { "content-type": "text/plain", "X-Failure-Reason": "gateway_timeout" },
+      "504 Gateway Timeout — The screenshot service did not answer in time."],
+    ["", 504, "Gateway Timeout", { "content-type": "text/plain", "X-Failure-Reason": "made_up" }, "504 Gateway Timeout"],
+    [{ error: { message: "Something odd" }, reason: "not_a_reason" }, 500, "Internal Server Error", {}, "500 Internal Server Error — Something odd"],
+    [{ error: { message: "Something odd" }, reason: "site_blocked" }, 403, "Forbidden", { "X-Target-Status": "403" }, "403 Forbidden — Something odd"],
+    [{ error: { message: "x" }, reason: "timeout" }, 500, "Internal Server Error", { "X-Target-Status": "403" },
+      "500 Internal Server Error — The page did not finish loading in time."],
+  ] as const)("case %#", async (body, status, statusText, headers, expected) => {
+    stub(body, status, statusText, headers as Record<string, string>);
+    const res = await run({});
+    expect(text(res)).toBe(P + expected);
+  });
+});
+
 describe("screenshot contract", () => {
   it("knows exactly the contract's failure reasons", () => {
     expect(Object.keys(SCREENSHOT_FAILURE_TEXT)).toEqual(contract.reasons);

@@ -268,7 +268,7 @@ export const scrapeSite = async (
         `${getBaseUrl()}/api/${API_VERSIONS.scrape}/scrape/${encodeURIComponent(url)}?${qs}`,
         { headers: { ...credentialHeaders(actualAppId), "Referrer": "mcp" } },
     );
-    if (!response.ok) await throwFailed("Scrape API", response);
+    if (!response.ok) await throwReasonFailed("scrape", response);
     return readText(SERVICE, response);
 };
 
@@ -291,22 +291,57 @@ export const SCREENSHOT_FAILURE_TEXT: Record<string, string> = {
     gateway_timeout:      "The screenshot service did not answer in time.",
 };
 
-async function throwScreenshotFailed(response: Response): Promise<never> {
+/** Failure reasons og-api may put in a scrape error body (shared contract, `scrape.reasons`). */
+export const SCRAPE_FAILURE_TEXT: Record<string, string> = {
+    invalid_request:      "The request was rejected. Check the URL and the options.",
+    blocked_target:       "That address cannot be scraped.",
+    plan_required:        "An option you asked for is not on your plan. Try again without it.",
+    not_found:            "The page does not exist. Check the URL. This result is charged.",
+    site_blocked:         "The site refused the request. Try again with use_proxy: true. Proxies cost more credits per request.",
+    site_error:           "The site returned an error. Try again later, or check the URL.",
+    site_unreachable:     "The site could not be reached. Check that the address is right and the site is up.",
+    timeout:              "The site did not answer in time. Try full_render: true, or try again.",
+    too_large:            "The page is over the size limit, so its HTML cannot be returned.",
+    unsupported_content:  "The URL points to a file such as a PDF or an image, not a web page, so there is no HTML to return.",
+    content_blocked:      "The safety check blocked the page because it looks like it holds instructions aimed at AI models. This result is charged.",
+    proxy_unavailable:    "Our proxy service is busy right now. Try again shortly.",
+    render_error:         "The page could not be rendered in a browser. Try again, or try without full_render.",
+    renderer_unavailable: "Our page rendering service is busy right now. Try again shortly.",
+    internal_error:       "Something went wrong on our side. Try again shortly.",
+    gateway_timeout:      "The request took too long to finish. Try again shortly.",
+};
+
+const FAILURES = {
+    screenshot: { label: "Screenshot API", text: SCREENSHOT_FAILURE_TEXT, withDetail: ["invalid_request"], targetStatus: false },
+    scrape:     { label: "Scrape API", text: SCRAPE_FAILURE_TEXT, withDetail: ["invalid_request", "plan_required"], targetStatus: true },
+} as const;
+
+/** Explains a failure by its contract reason; message text is never matched, since upstreamDetail drops some of it. */
+async function throwReasonFailed(product: keyof typeof FAILURES, response: Response): Promise<never> {
+    const { label, text, withDetail, targetStatus } = FAILURES[product];
     const body = await readErrorBody(SERVICE, response) as any;
-    const prefix = `Screenshot API request failed: ${response.status} ${response.statusText}`;
+    const prefix = `${label} request failed: ${response.status} ${response.statusText}`;
     const known = (r: unknown): r is string =>
-        typeof r === "string" && Object.prototype.hasOwnProperty.call(SCREENSHOT_FAILURE_TEXT, r);
+        typeof r === "string" && Object.prototype.hasOwnProperty.call(text, r);
     // The gateway's own 504 has an empty body and names the reason only in a header.
     const header = response.headers?.get?.("x-failure-reason");
     const reason = known(body?.reason) ? body.reason : known(header) ? header : undefined;
     const detail = upstreamDetail(body, response.status);
 
     if (reason) {
-        const line = SCREENSHOT_FAILURE_TEXT[reason];
-        const extra = reason === "invalid_request" && detail ? ` ${detail}` : "";
-        throw new Error(`${prefix} — ${line}${extra}`);
+        const extra = (withDetail as readonly string[]).includes(reason) && detail ? ` ${detail}` : "";
+        const site = targetStatus ? siteStatus(response) : undefined;
+        const answered = site ? ` The site answered ${site}.` : "";
+        throw new Error(`${prefix} — ${text[reason]}${answered}${extra}`);
     }
     throw new Error(`${prefix}${detail ? ` — ${detail}` : ''}`);
+}
+
+function siteStatus(response: Response): number | undefined {
+    const raw = response.headers?.get?.("x-target-status")?.trim();
+    if (!raw || !/^\d{3}$/.test(raw)) return undefined;
+    const status = Number(raw);
+    return status >= 100 && status <= 599 ? status : undefined;
 }
 
 /** Capture a screenshot and return the hosted URL via /api/3.0/screenshot. */
@@ -324,7 +359,7 @@ export const getScreenshotUrl = async (
         `${getBaseUrl()}/api/${API_VERSIONS.screenshot}/screenshot/${encodeURIComponent(url)}?${qs}`,
         { headers: { ...credentialHeaders(actualAppId), "Referrer": "mcp" } },
     );
-    if (!response.ok) await throwScreenshotFailed(response);
+    if (!response.ok) await throwReasonFailed("screenshot", response);
     const data = await readJson(SERVICE, response);
     return OGScreenshotResponseSchema.parse(data);
 };
