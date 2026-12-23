@@ -29,6 +29,10 @@ export const MAX_RESPONSE_STRUCTURE_CHARS = 16_384;
 /** Longest natural-language question getOgQuery forwards. */
 export const MAX_QUERY_CHARS = 10_000;
 
+/** Failed authentications per client IP per window, whether or not the request names a session. */
+export const AUTH_FAIL_WINDOW_MS = 15 * 60 * 1000;
+export const AUTH_FAIL_LIMIT = 100;
+
 /** Each subscription drives a notification every 10 seconds. */
 export const MAX_SUBSCRIPTIONS = 100;
 export const MAX_SUBSCRIPTION_URI_CHARS = 2048;
