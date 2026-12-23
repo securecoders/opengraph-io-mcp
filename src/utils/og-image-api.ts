@@ -1,5 +1,6 @@
 import { getBaseUrl } from "@/utils/og";
 import { serviceUrl } from "@/utils/serviceUrl";
+import { envAppId } from "@/utils/envAppId";
 import {
     IMAGE_AGENT_TIMEOUT_MS,
     fetchWithTimeout,
@@ -32,10 +33,10 @@ const getImageAgentBaseUrl = (): string => {
 };
 
 /**
- * Get app_id from explicit parameter or environment variable
+ * Get app_id from the explicit parameter; the env key only on a local server (utils/envAppId)
  */
 const getAppId = (app_id?: string): string => {
-    return app_id || process.env.APP_ID || process.env.OPENGRAPH_APP_ID || '';
+    return app_id || envAppId();
 };
 
 /**

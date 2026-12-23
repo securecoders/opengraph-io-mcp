@@ -15,6 +15,7 @@ import {
 import { localToolDefinitions, resolveTool, toolDefinitions } from "@/tools/registry";
 import { assertPublicUrlArguments, UrlPolicyError } from "@/utils/urlPolicy";
 import { getAuthContext } from "@/utils/sessionIdToAppId";
+import { allowEnvAppId } from "@/utils/envAppId";
 import { getSessionAsset } from "@/utils/og-image-api";
 import { logEvent } from "@/utils/log";
 import { ownerKey } from "@/utils/sessionOwner";
@@ -206,6 +207,8 @@ export const SERVER_NAME = "opengraph-io-mcp";
 export const SERVER_VERSION = "3.5.1";
 
 export const createServer = ({ local = false }: ServerOptions = {}) => {
+    // Only a local server may fall back to the env key; see utils/envAppId.
+    if (local) allowEnvAppId();
     const mcpServer = new McpServer(
         {
             name: SERVER_NAME,
